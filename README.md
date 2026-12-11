@@ -17,4 +17,3 @@ Use Node 22+, `npm ci`, then `npm run dev`. Enable online mode using `?online=1`
 Each Google account owns one profile. Other group members see only the profile name, avatar and comparison percentages. Progress, journals, attachments, exam information and preferences remain private. Export a personal backup from Manage my profile. Importing an existing local backup binds it to your authenticated account and preserves the original local save.
 
 Local development source histories, original course documents and private test fixtures are maintained outside this public release repository.
-

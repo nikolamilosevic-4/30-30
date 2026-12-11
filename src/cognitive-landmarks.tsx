@@ -1,0 +1,208 @@
+import { memo, useMemo, useEffect } from "react";
+import {
+  BoxGeometry,
+  TorusGeometry,
+  CylinderGeometry,
+  BufferGeometry,
+  Float32BufferAttribute,
+  Color,
+} from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { StoneMaterial } from "./art-direction";
+import type { Point3, TerritoryTerrain, WorldLayout } from "./world-layout";
+
+// Architectural metaphors only. Curriculum destinations are generated elsewhere.
+export const CognitiveArchitecture = memo(function CognitiveArchitecture({
+  motif,
+  accent,
+  stone = "#d2dbe2",
+  position = [0, 0, 0],
+  scale = 1,
+}: {
+  motif: number;
+  accent: string;
+  stone?: string;
+  position?: Point3;
+  scale?: number;
+}) {
+  const geometries = useMemo(() => {
+    const masonry: BufferGeometry[] = [],
+      metal: BufferGeometry[] = [],
+      lights: BufferGeometry[] = [];
+    const box = (
+      list: BufferGeometry[],
+      x: number,
+      y: number,
+      z: number,
+      w: number,
+      h: number,
+      d: number,
+      a = 0,
+    ) => list.push(new BoxGeometry(w, h, d).rotateY(a).translate(x, y, z));
+    const ring = (
+      list: BufferGeometry[],
+      radius: number,
+      x: number,
+      y: number,
+      z: number,
+      a = 0,
+    ) =>
+      list.push(
+        new TorusGeometry(radius, 0.4, 6, 40).rotateY(a).translate(x, y, z),
+      );
+    box(masonry, 0, 0.6, 0, 22, 1.2, 20);
+    if (motif === 0) {
+      // Optical observatory: coaxial apertures, viewing wings, instrument pier.
+      for (let i = 0; i < 3; i++)
+        ring(i === 1 ? lights : metal, 6 - i * 0.7, 0, 12, i * 3 - 3);
+      box(masonry, 0, 4, 0, 3, 8, 3);
+      for (const x of [-8, 8]) {
+        box(masonry, x, 4, -2, 4, 7, 12);
+        box(lights, x, 7, 4.1, 3, 1, 0.1);
+      }
+    } else if (motif === 1) {
+      // Attention network: offset signal towers and connecting elevated galleries.
+      for (let i = 0; i < 5; i++) {
+        const x = (i - 2) * 4,
+          z = Math.sin(i * 1.8) * 4,
+          h = 8 + (i % 3) * 4;
+        box(masonry, x, h / 2, z, 2.4, h, 2.4);
+        ring(lights, 1.6, x, h + 1, z);
+        if (i < 4) box(metal, x + 2, 6, 0, 5, 0.5, 3);
+      }
+    } else if (motif === 2) {
+      // Memory archive: layered repositories and a recessed central reading court.
+      for (const x of [-7, 7])
+        for (let y = 2; y <= 14; y += 3) {
+          box(masonry, x, y, -2, 6, 2.4, 14);
+          box(metal, x, y + 1.3, -2, 7, 0.3, 15);
+          for (let z = -7; z <= 3; z += 2)
+            box(lights, x + (x < 0 ? 3.05 : -3.05), y, z, 0.1, 1.6, 0.8);
+        }
+      box(masonry, 0, 12, -6, 10, 4, 4);
+    } else if (motif === 3) {
+      // Two visual streams: parallel elevated channels and independent portals.
+      for (const x of [-6, 6]) {
+        box(metal, x, 10, 0, 4, 0.7, 20);
+        for (const z of [-8, 0, 8]) {
+          box(masonry, x, 5, z, 1.5, 10, 1.5);
+          ring(lights, 3, x, 13, z);
+        }
+      }
+      box(masonry, 0, 2, 0, 19, 2, 4);
+    } else if (motif === 4) {
+      // Motor-control pavilion: cantilevered motion frames and articulated hubs.
+      for (let i = 0; i < 3; i++) {
+        const a = i * 0.38;
+        box(masonry, -6 + i * 5, 5 + i * 3, 0, 2, 10 + i * 6, 2);
+        box(metal, 0, 10 + i * 3, 0, 20 - i * 3, 0.8, 5, a);
+        ring(lights, 3.5, -6 + i * 5, 13 + i * 3, 0, a);
+      }
+    } else {
+      // Social forum: a shared amphitheatre and facing open colonnades.
+      for (let i = 0; i < 11; i++) {
+        const a = Math.PI * 0.12 + i * Math.PI * 0.076,
+          x = Math.cos(a) * 10,
+          z = -Math.sin(a) * 10;
+        masonry.push(new CylinderGeometry(0.65, 0.9, 12, 8).translate(x, 6, z));
+        box(metal, x, 12.5, z, 3.6, 0.7, 2.8, -a);
+      }
+      for (let i = 0; i < 3; i++)
+        ring(i === 2 ? lights : metal, 3 + i * 1.5, 0, 8, -5);
+      box(masonry, 0, 2, 2, 14, 2, 5);
+    }
+    return [masonry, metal, lights].map((parts) => {
+      const merged = mergeGeometries(parts);
+      parts.forEach((g) => g.dispose());
+      return merged;
+    });
+  }, [motif]);
+  useEffect(() => () => geometries.forEach((g) => g.dispose()), [geometries]);
+  return (
+    <group
+      position={position}
+      scale={scale}
+      name={`cognitive-architecture:${motif}`}
+    >
+      {geometries.map((g, i) => (
+        <mesh key={i} geometry={g} castShadow={i < 2} receiveShadow>
+          <meshStandardMaterial
+            color={i === 0 ? stone : i === 1 ? "#3d5267" : accent}
+            roughness={i === 0 ? 0.76 : 0.35}
+            metalness={i === 0 ? 0.15 : 0.6}
+            emissive={i === 2 ? accent : "#000000"}
+            emissiveIntensity={i === 2 ? 0.65 : 0}
+          />
+        </mesh>
+      ))}
+    </group>
+  );
+});
+
+export const FacultyLandmass = memo(function FacultyLandmass({
+  faculty,
+  layout,
+}: {
+  faculty: TerritoryTerrain;
+  layout: WorldLayout;
+}) {
+  const geometry = useMemo(() => {
+    const members = layout.regions.filter(r => faculty.regionIndices.includes(r.index));
+    // Coastal shelves and short isthmuses leave real bays between districts.
+    // A convex hull used to fill every gap with a giant, unused grass triangle.
+    const joined = new Set([0]);
+    const necks: [Point3, Point3][] = [];
+    while (joined.size < members.length) {
+      let best = Infinity, from = 0, to = 0;
+      for (const i of joined) for (let j = 0; j < members.length; j++) {
+        if (joined.has(j)) continue;
+        const a = members[i].center, b = members[j].center;
+        const d = Math.hypot(a[0] - b[0], a[2] - b[2]);
+        if (d < best) { best = d; from = i; to = j; }
+      }
+      necks.push([members[from].center, members[to].center]); joined.add(to);
+    }
+    const shoreDistance = (x: number, z: number) => {
+      let field = Math.max(...members.map(r => r.radius + 10 - Math.hypot(x - r.center[0], z - r.center[2])));
+      for (const [a,b] of necks) {
+        const dx = b[0] - a[0], dz = b[2] - a[2];
+        const t = Math.max(0, Math.min(1, ((x-a[0])*dx + (z-a[2])*dz) / (dx*dx + dz*dz)));
+        field = Math.max(field, 16 - Math.hypot(x-a[0]-dx*t, z-a[2]-dz*t));
+      }
+      return field + Math.sin(x*.057)*Math.cos(z*.043)*3;
+    };
+    const positions: number[] = [], colors: number[] = [], uv: number[] = [], indices: number[] = [];
+    const {minX,maxX,minZ,maxZ} = faculty.bounds;
+    const nx = Math.ceil((maxX-minX)/8), nz = Math.ceil((maxZ-minZ)/8);
+    const ground = new Color(faculty.index === 0 ? '#85968b' : '#879990'), sand = new Color('#b8b2a1');
+    const fields: number[] = [];
+    for (let z=0;z<=nz;z++) for (let x=0;x<=nx;x++) {
+      const px = minX+(maxX-minX)*x/nx, pz = minZ+(maxZ-minZ)*z/nz;
+      const f = shoreDistance(px,pz), relief = Math.sin(px*.035)*Math.cos(pz*.025);
+      const height = f < 0 ? Math.max(-6, f*.6) : Math.min(6, f*.2)*(0.8+relief*.2);
+      positions.push(px,height,pz); uv.push(px/18,pz/18); fields.push(f);
+      colors.push(...sand.clone().lerp(ground,Math.min(1,Math.max(0,f/18))).multiplyScalar(.92+relief*.07).toArray());
+      if(x && z) {
+        const d=z*(nx+1)+x, c=d-1, b=d-(nx+1), a=b-1;
+        if(Math.max(fields[a],fields[b],fields[c],fields[d]) > -10) indices.push(a,c,b,b,c,d);
+      }
+    }
+    const g = new BufferGeometry();
+    g.setIndex(indices);
+    g.setAttribute('position',new Float32BufferAttribute(positions,3));
+    g.setAttribute('color',new Float32BufferAttribute(colors,3));
+    g.setAttribute('uv',new Float32BufferAttribute(uv,2));
+    g.computeVertexNormals(); return g;
+  }, [faculty, layout]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return (
+    <mesh
+      name={`faculty-continent:${faculty.id}`}
+      userData={{ facultyId: faculty.id }}
+      geometry={geometry}
+      receiveShadow
+    >
+      <StoneMaterial vertexColors roughness={0.96} side={2} />
+    </mesh>
+  );
+});

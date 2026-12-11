@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+test-results/
+*.log
+deploy/private/
+.release/
+.env*
+!.env.example

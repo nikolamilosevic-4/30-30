@@ -1,0 +1,141 @@
+.game-tour {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  pointer-events: none;
+  color: #edf4f6;
+}
+.tour-shade {
+  position: fixed;
+  background: #040b15a8;
+  pointer-events: auto;
+  transition: opacity 0.2s;
+}
+.tour-outline {
+  position: fixed;
+  border: 2px solid #b6e2d4;
+  border-radius: 12px;
+  box-shadow: 0 0 25px #90d9c32e;
+  pointer-events: none;
+  transition:
+    top 0.15s,
+    left 0.15s,
+    width 0.15s,
+    height 0.15s;
+}
+.tour-card {
+  position: fixed;
+  pointer-events: auto;
+  padding: 21px;
+  border: 1px solid #83a89f72;
+  border-radius: 16px;
+  background: linear-gradient(145deg, #203744, #132330);
+  box-shadow: 0 24px 70px #0009;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  font-family: Manrope, system-ui, sans-serif;
+  animation: tour-enter 0.2s ease-out;
+}
+.tour-card > header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  letter-spacing: 0.8px;
+  color: #9ebebd;
+}
+.tour-card h2 {
+  font-size: 19px;
+  line-height: 1.35;
+  letter-spacing: -0.3px;
+  margin: 12px 0 10px;
+}
+.tour-card p {
+  font-size: 12px;
+  line-height: 1.8;
+  color: #c1d3dc;
+  margin: 0 0 16px;
+}
+.tour-card footer {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 16px;
+}
+.tour-card button {
+  font: inherit;
+  font-size: 11px;
+  padding: 8px 12px;
+  border-radius: 7px;
+  background: #ffffff0b;
+  color: #d4e5e9;
+  white-space: nowrap;
+}
+.tour-card button:disabled {
+  opacity: 0.4;
+}
+.tour-card .tour-next {
+  background: #b8dfd1;
+  color: #16332d;
+  font-weight: 650;
+}
+.tour-card .tour-skip {
+  margin-right: auto;
+  background: transparent;
+  padding-left: 0;
+  color: #9db7c2;
+}
+.tour-demos {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.tour-demos:empty {
+  display: none;
+}
+.tour-demos button {
+  border: 1px solid #8ab2aa50;
+  color: #b9dfd4;
+}
+@keyframes tour-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (max-width: 600px) {
+  .tour-card {
+    padding: 16px;
+  }
+  .tour-card h2 {
+    font-size: 17px;
+    margin-top: 9px;
+  }
+  .tour-card p {
+    font-size: 11px;
+    line-height: 1.7;
+    margin-bottom: 12px;
+  }
+  .tour-card footer {
+    margin-top: 12px;
+  }
+  .tour-card button {
+    padding: 8px 10px;
+    font-size: 11px;
+  }
+  .tour-card .tour-skip {
+    padding-left: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tour-outline,
+  .tour-shade {
+    transition: none;
+  }
+  .tour-card {
+    animation: none;
+  }
+}
