@@ -1,6 +1,7 @@
 import {
   distance,
   routeBetween,
+  topicEntrance,
   type Point3,
   type WorldLayout,
 } from "./world-layout";
@@ -77,7 +78,8 @@ export function walkingRoute(
       ...routeBetween(layout, path.to, to),
     ],
   ];
-  const destination = layout.checkpoints.find((c) => c.id === to)?.position;
+  const cp = layout.checkpoints.find((c) => c.id === to);
+  const destination = cp ? topicEntrance(cp) : layout.outposts?.find(o => o.id === to)?.position ?? (to === "$exam" ? layout.gate : undefined);
   if (!destination) return [];
   const valid = routes.filter((r) => distance(r.at(-1)!, destination) < 0.1);
   const route = valid.sort((a, b) => length(a) - length(b))[0] ?? [];

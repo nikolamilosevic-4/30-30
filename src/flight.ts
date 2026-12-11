@@ -24,9 +24,9 @@ export function flightPosition(
 ): Point3 {
   const p = Math.max(0, Math.min(1, t));
   // Lift, direct flight, then descent. No dependency on roads or intermediate topics.
-  const horizontal = smoothStep((p - 0.12) / 0.76),
-    lift = smoothStep(p / 0.28),
-    land = smoothStep((p - 0.72) / 0.28);
+  const horizontal = smoothStep((p - 0.24) / 0.52),
+    lift = smoothStep(p / 0.24),
+    land = smoothStep((p - 0.76) / 0.24);
   const altitude = Math.max(from[1], to[1]) + clearance;
   const y =
     p < 0.5

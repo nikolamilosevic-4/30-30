@@ -14,7 +14,6 @@ import {
   CalendarDays,
   Check,
   CircleHelp,
-  ChevronLeft,
   Expand,
   Flag,
   Save,
@@ -47,6 +46,7 @@ import {
   metrics,
   readableError,
   toggleTask,
+  setTopicLearned,
   type Level,
   type SaveData,
 } from "./domain";
@@ -75,10 +75,10 @@ import {
   type ViewMode,
 } from "./world-layout";
 import { MapNavigation } from "./navigation";
+import { CourseProgression } from "./course-progression";
 import {
   ResearchArchive,
   RelatedResearch,
-  ResearchProgress,
   type ArchiveScope,
 } from "./research-ui";
 import { withResearchOutposts } from "./research-layout";
@@ -205,8 +205,7 @@ function Journey({
       profile.subjectIds.includes(w.id),
     ),
     world = worlds.find((w) => w.id === worldId),
-    level = world?.levels.find((l) => l.id === selected),
-    m = world ? metrics(world, data.progress) : null;
+    level = world?.levels.find((l) => l.id === selected);
   const listMode = data.settings.listMode || glFailed;
   const layout = useMemo(
     () =>
@@ -224,10 +223,6 @@ function Journey({
   const territories = world ? studyTerritories(world) : [];
   const territoryIndex =
     world && currentRegion ? territoryForRegion(world, currentRegion.id) : -1;
-  const regionStats =
-    world && currentRegion
-      ? regionProgress(currentRegion, world, data.progress)
-      : null;
   const nextExamWorld = [...worlds]
     .filter(
       (w) =>
@@ -497,6 +492,14 @@ function Journey({
     }
     setData({ ...data, progress });
   }
+  const markTopic = (id: string, learned: boolean) => {
+    const level = world?.levels.find((l) => l.id === id);
+    if (!level) return;
+    setData((d) => ({
+      ...d,
+      progress: setTopicLearned(d.progress, level, learned),
+    }));
+  };
   const curriculumWorld = world ?? worlds[0];
   const openOutpost = (id: string) => {
     const site = layout?.outposts?.find((o) => o.id === id);
@@ -645,6 +648,7 @@ function Journey({
                 onManual={() => setTracking(false)}
                 onWorld={enterWorld}
                 onLevel={openLevel}
+                onLearned={markTopic}
                 onRegion={visitRegion}
                 onTerritory={visitTerritory}
                 onExam={() => setPanel("calendar")}
@@ -740,6 +744,18 @@ function Journey({
             <CalendarDays size={17} />
             <span>Exam calendar</span>
           </button>
+          {world && (
+            <button
+              className="icon-button"
+              aria-label="Lesson journal"
+              title="Lesson journal"
+              onClick={() =>
+                setPanel(world.levels.length ? "levels" : "curriculum")
+              }
+            >
+              <List size={18} />
+            </button>
+          )}
           <button
             className="icon-button"
             onClick={() => setPanel("settings")}
@@ -753,11 +769,7 @@ function Journey({
         <button
           className="overlay-toggle left-panel-toggle"
           aria-expanded={!leftPanelsHidden}
-          aria-controls={
-            listMode
-              ? "world-information"
-              : "world-information destination-controls"
-          }
+          aria-controls="world-information"
           onClick={() => setLeftPanelsHidden((hidden) => !hidden)}
         >
           {leftPanelsHidden ? (
@@ -765,152 +777,23 @@ function Journey({
           ) : (
             <PanelLeftClose size={16} />
           )}
-          {leftPanelsHidden ? "Show panels" : "Hide panels"}
+          {leftPanelsHidden
+            ? "Show Progression Window"
+            : "Hide Progression Window"}
         </button>
       )}
       <section
         id="world-information"
-        className="scene-intro"
-        aria-label="Current destination"
+        className={`scene-intro ${world ? "progression-window" : ""}`}
+        aria-label={world ? "Progression Window" : "Current destination"}
         hidden={!!world && leftPanelsHidden}
       >
         {world ? (
-          <>
-            <button className="back-link" onClick={goHome}>
-              <ChevronLeft size={14} />
-              The overworld
-            </button>
-            <h1>{world.title}</h1>
-            <p className="course-title academic-statistics">
-              {world.order === 1
-                ? `${world.levels.filter((l) => l.type === "assignment").length} Assignments · ${world.levels.filter((l) => l.type !== "assignment").length} Milestones · ${world.levels.reduce((n, l) => n + l.tasks.length, 0)} Tasks`
-                : `${world.lectureBlocks?.length ?? 0} Lectures · ${world.levels.length} Topics · ${world.levels.reduce((n, l) => n + l.tasks.length, 0)} Subtopics`}{" "}
-              · {researchMetrics(data.research, world.id).total} Papers /
-              Citations
-            </p>
-            <div className="world-stats">
-              {m?.percent !== null && m ? (
-                <>
-                  <strong>
-                    {m.percent.toFixed(world.lectureBlocks?.length ? 1 : 0)}
-                    <small>%</small>
-                  </strong>
-                  <div>
-                    <span>
-                      Core Curriculum Progress · {m.done}/{m.total}{" "}
-                      {world.id === "programming" ? "tasks" : "subtopics"}
-                    </span>
-                    <ProgressBar
-                      value={m.percent}
-                      label="Core Curriculum Progress"
-                    />
-                  </div>
-                  <span className="milestone-stat">
-                    {m.levelsDone}/{m.levelsTotal} topics{" "}
-                    <small>
-                      {((m.levelsDone / m.levelsTotal) * 100).toFixed(0)}%
-                    </small>
-                  </span>
-                  {m.certificatesTotal > 0 && (
-                    <span className="milestone-stat">
-                      {m.certificatesDone}/{m.certificatesTotal} certificates{" "}
-                      <small>
-                        {(
-                          (m.certificatesDone / m.certificatesTotal) *
-                          100
-                        ).toFixed(1)}
-                        %
-                      </small>
-                    </span>
-                  )}
-                </>
-              ) : (
-                <span className="pending-status">
-                  Syllabus pending — add lessons
-                </span>
-              )}
-            </div>
-            <div className="world-actions">
-              <button
-                className="text-button research-world-link"
-                onClick={() => openArchive({ worldId: world.id })}
-              >
-                Research Archive
-              </button>
-              <button
-                className="button compact"
-                onClick={() =>
-                  setPanel(world.levels.length ? "levels" : "curriculum")
-                }
-              >
-                {world.levels.length ? <List size={15} /> : <PlusIcon />}
-                {world.levels.length ? "Lesson journal" : "Add your syllabus"}
-              </button>
-              <button
-                className="text-button"
-                onClick={() => setPanel("calendar")}
-              >
-                <Flag size={14} />
-                {formatDate(effectiveExam(world, data.progress).date)} ·{" "}
-                {countdown(effectiveExam(world, data.progress).date)}
-              </button>
-            </div>
-            <ResearchProgress state={data.research} worldId={world.id} />
-            {regions.length > 1 && (
-              <label className="region-control">
-                Lesson
-                <select
-                  value={mode === "atlas" ? -1 : region}
-                  onChange={(e) => visitRegion(Number(e.target.value))}
-                >
-                  {world.lectureBlocks?.length ? (
-                    <option value={-1}>All {regions.length} lessons</option>
-                  ) : null}
-                  {regions.map((r, i) => {
-                    const p = regionProgress(r, world, data.progress);
-                    return (
-                      <option value={i} key={r.id}>
-                        {r.title} · {p.percent.toFixed(0)}%
-                        {p.unlocked ? "" : " · Locked"}
-                      </option>
-                    );
-                  })}
-                </select>
-              </label>
-            )}
-            {regionStats && currentRegion ? (
-              <div className="region-progress" aria-label="Lesson progress">
-                <span>
-                  <strong>{currentRegion.title}</strong>
-                  <b>{regionStats.percent.toFixed(1)}%</b>
-                </span>
-                <ProgressBar value={regionStats.percent} />
-                <small>
-                  {regionStats.done}/{regionStats.total}{" "}
-                  {world.id === "programming" ? "tasks" : "subtopics"} ·{" "}
-                  {regionStats.levelsDone}/{currentRegion.levels.length} topics
-                </small>
-                <div className="region-steps" aria-label="Lessons">
-                  {regions.map((r, i) => {
-                    const p = regionProgress(r, world, data.progress);
-                    return (
-                      <button
-                        key={r.id}
-                        aria-label={`Visit ${r.title}, ${p.percent.toFixed(0)}% complete${p.unlocked ? "" : ", locked preview"}`}
-                        aria-current={region === i ? "step" : undefined}
-                        onClick={() => visitRegion(i)}
-                        className={
-                          p.percent === 100 ? "done" : p.unlocked ? "open" : ""
-                        }
-                      >
-                        {i + 1}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : null}
-          </>
+          <CourseProgression
+            world={world}
+            progress={data.progress}
+            research={data.research}
+          />
         ) : (
           <h1>Road to 30/30</h1>
         )}
@@ -923,15 +806,11 @@ function Journey({
           world={world}
           layout={layout}
           progress={data.progress}
-          region={region}
           mode={mode}
           focusId={selected}
           onMode={setMode}
-          onFocus={focusLevel}
-          onLevel={openLevel}
           onTravel={travelTo}
           telemetry={telemetry}
-          panelsHidden={leftPanelsHidden}
         />
       )}
       {!world && (
@@ -966,8 +845,16 @@ function Journey({
                   onClick={() => openOutpost(o.id)}
                 >
                   <BookOpen size={18} />
-                  <strong>Research Outpost · {o.title}</strong>
-                  <small>Always accessible</small>
+                  <strong>Research Papers · {o.title}</strong>
+                  <small>
+                    {researchMetrics(data.research, world.id, o.lectureId).done}
+                    /
+                    {
+                      researchMetrics(data.research, world.id, o.lectureId)
+                        .total
+                    }{" "}
+                    reviewed
+                  </small>
                 </button>
               ))}
               {world.levels.length ? (
@@ -1207,6 +1094,12 @@ function Journey({
           world={world}
           level={level}
           onToggle={markTask}
+          onPanelBounds={(bounds) =>
+            setData((d) => ({
+              ...d,
+              settings: { ...d.settings, topicPanel: bounds },
+            }))
+          }
           onClose={() => setPanel(null)}
           onEdit={() => setPanel("curriculum")}
           onExam={() => setPanel("calendar")}
@@ -1283,10 +1176,6 @@ function Journey({
     </main>
   );
 }
-function PlusIcon() {
-  return <BookOpen size={15} />;
-}
-
 function OverallProgress({
   data,
   subjectIds,

@@ -33,7 +33,7 @@ import {
   type ProfileBackup,
 } from "./profiles";
 import { ResearchFilesContext } from "./research-files";
-import { ACADEMIC_INTRO, playerSummary } from "./academic";
+import { playerSummary } from "./academic";
 import { CompetitiveScore } from "./competitive-score";
 import { CommunityBoard } from "./community-ui";
 import { useGameTour } from "./tour";
@@ -285,12 +285,6 @@ export function ProfileApp({
           aria-label="Profile selection"
         >
           <h1>{managing ? "Manage Profiles" : "Who's studying?"}</h1>
-          <p className="academic-intro" data-tour="academic-foundation">
-            {ACADEMIC_INTRO}
-          </p>
-          <p className="profile-local-label">
-            Profiles and comparison scores are local to this browser.
-          </p>
           {collection.profiles.length > 10 && (
             <input
               className="profile-search"
@@ -511,6 +505,7 @@ export function ProfileEditor({
   onImport,
   touring = false,
   storageLocation = "this browser",
+  publicConsent = false,
 }: {
   profile: Profile | null;
   busy: boolean;
@@ -521,6 +516,7 @@ export function ProfileEditor({
   onImport: (f: File, p: Profile) => void;
   touring?: boolean;
   storageLocation?: string;
+  publicConsent?: boolean;
 }) {
   const [details, setDetails] = useState<ProfileDetails>(
       profile ?? {
@@ -618,6 +614,28 @@ export function ProfileEditor({
             </fieldset>
           </div>
         </div>
+        {publicConsent && (
+          <label className="public-profile-consent">
+            <input
+              type="checkbox"
+              checked={details.publicSummaryConsent === true}
+              onChange={(e) =>
+                updateDetails({
+                  ...details,
+                  publicSummaryConsent: e.target.checked,
+                })
+              }
+            />
+            <span>
+              Show my name, avatar and combined competitive score on the public
+              home screen.
+              <small>
+                Optional. Anyone can see these three details. Change this choice
+                here at any time.
+              </small>
+            </span>
+          </label>
+        )}
         <fieldset className="avatar-choices">
           <legend>Avatar</legend>
           <div className="avatar-grid">

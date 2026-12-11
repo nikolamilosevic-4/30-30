@@ -374,6 +374,8 @@ export class OnlineRepository {
     // Bind imported state to the authenticated owner, never to a user-supplied identity.
     const profile = {
       ...source,
+      // Importing another owner's backup cannot grant public-display consent.
+      publicSummaryConsent: current?.publicSummaryConsent === true,
       id: this.uid,
       revision: current?.revision ?? 0,
     };

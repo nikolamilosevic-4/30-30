@@ -89,7 +89,7 @@ function blocksSightline(
     const along = dx * 0.579 + dz * 0.815,
       across = Math.abs(dx * 0.815 - dz * 0.579);
     return (
-      Math.hypot(dx, dz) < (large ? 19 : 10) ||
+      Math.hypot(dx, dz - 2.8) < (large ? 27 : 16) ||
       (along > 0 && along < (large ? 50 : 25) && across < (large ? 11 : 6))
     );
   });
@@ -144,7 +144,7 @@ export const Terrain = memo(function Terrain({
         z = region.center[2] + Math.sin(a) * r;
       if (
         r > shorelineRadius(region, a) * 0.88 ||
-        field.clearance(x, z) < 7 ||
+        field.clearance(x, z) < 10.5 ||
         blocksSightline(region, x, z) ||
         (landmark && Math.hypot(x - landmark[0], z - landmark[2]) < 22)
       )
@@ -166,7 +166,7 @@ export const Terrain = memo(function Terrain({
         )
         .filter(
           (p) =>
-            field.clearance(p[0], p[2]) > 4 &&
+            field.clearance(p[0], p[2]) > 5 &&
             Math.hypot(p[0] - region.center[0], p[2] - region.center[2]) <
               shorelineRadius(
                 region,
@@ -252,7 +252,7 @@ export function pathGeometry(points: Point3[], width: number) {
 function trailMasonry(path: WorldPath) {
   const parts: BufferGeometry[] = [],
     bridge = path.kind === "bridge",
-    width = bridge ? 2.45 : 2.25;
+    width = bridge ? 4.4 : 2.25;
   let sincePost = 100,
     sincePier = 100;
   const addBox = (position: Point3, size: Point3, rotation: number) =>
@@ -285,7 +285,7 @@ function trailMasonry(path: WorldPath) {
       }
     }
     if (bridge) {
-      addBox([x, y - 0.8, z], [5.1, 0.8, len + 0.12], a);
+      addBox([x, y - 0.8, z], [9, 0.8, len + 0.12], a);
       if (sincePier > 15) {
         const height = Math.max(2, y + 3);
         addBox([x, y - height / 2 - 0.8, z], [3.2, height, 2.2], a);
@@ -338,7 +338,7 @@ export const Trail = memo(function Trail({
   complete?: boolean;
 }) {
   const surface = useMemo(
-    () => pathGeometry(path.points, path.kind === "bridge" ? 2.45 : 2.25),
+    () => pathGeometry(path.points, path.kind === "bridge" ? 4.4 : 2.25),
     [path],
   );
   const masonry = useMemo(() => trailMasonry(path), [path]);

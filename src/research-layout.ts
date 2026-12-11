@@ -2,6 +2,8 @@ import {
   distance,
   hashText,
   terrainHeight,
+  topicEntrance,
+  courtyardPaths,
   type Point3,
   type WorldLayout,
   type WorldPath,
@@ -80,14 +82,15 @@ export function withResearchOutposts(
       best[2] + Math.cos(rotation) * 12,
     ];
     const points: Point3[] = Array.from({ length: 25 }, (_, i) => {
+      const start = topicEntrance(cp);
       const t = i / 24,
         x =
-          cp.position[0] +
-          (position[0] - cp.position[0]) * t +
+          start[0] +
+          (position[0] - start[0]) * t +
           Math.sin(Math.PI * t) * Math.cos(rotation) * 6,
         z =
-          cp.position[2] +
-          (position[2] - cp.position[2]) * t -
+          start[2] +
+          (position[2] - start[2]) * t -
           Math.sin(Math.PI * t) * Math.sin(rotation) * 6;
       const y =
         cp.position[1] +
@@ -103,7 +106,7 @@ export function withResearchOutposts(
         z,
       ];
     });
-    points[0] = [...cp.position];
+    points[0] = topicEntrance(cp);
     points[points.length - 1] = [...position];
     outposts.push({
       cognitiveMotif: region.biome.cognitiveMotif,
@@ -181,6 +184,9 @@ export function withResearchOutposts(
     })),
     bounds,
     outposts,
-    paths: [...base.paths, ...branches],
+    paths: [
+      ...base.paths,
+      ...courtyardPaths(branches, base.checkpoints, base.regions),
+    ],
   };
 }

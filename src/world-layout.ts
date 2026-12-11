@@ -325,7 +325,15 @@ export interface NavigationTelemetry {
   arrivedId: string;
   cameraSettled: boolean;
   motion?: "fly" | "walk" | "idle";
+  speed?: number;
+  jumping?: boolean;
 }
+/** Shared entrance court, outside every authored topic-house footprint. */
+export const topicEntrance = (cp: WorldCheckpoint): Point3 => [
+  cp.position[0],
+  cp.position[1],
+  cp.position[2] + 6.8,
+];
 export function hashText(text: string) {
   let hash = 2166136261;
   for (const c of text) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
@@ -361,6 +369,146 @@ export function shorelineRadius(region: RegionTerrain, angle: number) {
       0.065 * Math.sin(angle * 3 + region.seed) +
       0.035 * Math.cos(angle * 5 - region.seed))
   );
+}
+export function levelCourts(
+  region: RegionTerrain,
+  x: number,
+  z: number,
+  height: number,
+) {
+  for (const cp of region.checkpoints) {
+    const d = Math.hypot(x - cp.position[0], z - cp.position[2] - 2.8);
+    const t = Math.max(0, Math.min(1, (d - 9.5) / 5)),
+      blend = t * t * (3 - 2 * t);
+    if (t < 1) height = (cp.position[1] - 0.65) * (1 - blend) + height * blend;
+  }
+  return height;
+}
+/** Reserve a real, wide route around buildings before terrain and foliage are
+ * placed. The same roads are used by rendering, scenery clearance and walking. */
+export function courtyardPaths(
+  paths: WorldPath[],
+  checkpoints: WorldCheckpoint[],
+  regions: RegionTerrain[],
+) {
+  type Rect = { minX: number; maxX: number; minZ: number; maxZ: number };
+  const crosses = (a: Point3, b: Point3, r: Rect) => {
+    let lo = 0,
+      hi = 1;
+    for (const [k, min, max] of [
+      [0, r.minX, r.maxX],
+      [2, r.minZ, r.maxZ],
+    ]) {
+      const d = b[k] - a[k];
+      if (Math.abs(d) < 1e-8) {
+        if (a[k] <= min || a[k] >= max) return false;
+      } else {
+        const u = (min - a[k]) / d,
+          v = (max - a[k]) / d;
+        lo = Math.max(lo, Math.min(u, v));
+        hi = Math.min(hi, Math.max(u, v));
+      }
+    }
+    return lo < hi - 0.00001 && hi > 0 && lo < 1;
+  };
+  return paths.map((path) => {
+    const a = path.points[0],
+      b = path.points.at(-1)!;
+    const rects = checkpoints
+      .filter(
+        (c) =>
+          c.position[0] > Math.min(a[0], b[0]) - 20 &&
+          c.position[0] < Math.max(a[0], b[0]) + 20 &&
+          c.position[2] > Math.min(a[2], b[2]) - 20 &&
+          c.position[2] < Math.max(a[2], b[2]) + 20,
+      )
+      .map((c) => ({
+        minX: c.position[0] - 7.8,
+        maxX: c.position[0] + 7.8,
+        minZ: c.position[2] - 8.8,
+        maxZ: c.position[2] + 5,
+      }));
+    if (
+      !path.points.some(
+        (p, i) => i && rects.some((r) => crosses(path.points[i - 1], p, r)),
+      )
+    )
+      return path;
+    const nodes: Point3[] = [
+      a,
+      b,
+      ...rects.flatMap(
+        (r) =>
+          [
+            [r.minX - 0.5, 0, r.minZ - 0.5],
+            [r.minX - 0.5, 0, r.maxZ + 0.5],
+            [r.maxX + 0.5, 0, r.minZ - 0.5],
+            [r.maxX + 0.5, 0, r.maxZ + 0.5],
+          ] as Point3[],
+      ),
+    ];
+    const costs = nodes.map(() => Infinity),
+      previous = nodes.map(() => -1),
+      visited = new Set<number>();
+    costs[0] = 0;
+    while (visited.size < nodes.length) {
+      let u = -1;
+      for (let i = 0; i < nodes.length; i++)
+        if (!visited.has(i) && (u < 0 || costs[i] < costs[u])) u = i;
+      if (u < 0 || !Number.isFinite(costs[u])) break;
+      if (u === 1) break;
+      visited.add(u);
+      nodes.forEach((v, i) => {
+        if (visited.has(i) || rects.some((r) => crosses(nodes[u], v, r)))
+          return;
+        const cost =
+          costs[u] + Math.hypot(nodes[u][0] - v[0], nodes[u][2] - v[2]);
+        if (cost < costs[i]) {
+          costs[i] = cost;
+          previous[i] = u;
+        }
+      });
+    }
+    if (!Number.isFinite(costs[1])) return path;
+    const chain: Point3[] = [];
+    for (let i = 1; i >= 0; i = previous[i]) {
+      chain.unshift(nodes[i]);
+      if (i === 0) break;
+    }
+    const total = costs[1];
+    let traveled = 0;
+    const points: Point3[] = [];
+    chain.forEach((p, i) => {
+      if (!i) {
+        points.push([...a]);
+        return;
+      }
+      const q = chain[i - 1],
+        length = Math.hypot(p[0] - q[0], p[2] - q[2]),
+        steps = Math.ceil(length / 1.2);
+      for (let j = 1; j <= steps; j++) {
+        const f = j / steps,
+          t = (traveled + length * f) / total,
+          x = q[0] + (p[0] - q[0]) * f,
+          z = q[2] + (p[2] - q[2]) * f;
+        points.push([
+          x,
+          path.kind === "bridge"
+            ? a[1] + (b[1] - a[1]) * t + Math.sin(t * Math.PI) * 5
+            : levelCourts(
+                regions[path.regionIndex],
+                x,
+                z,
+                terrainHeight(regions[path.regionIndex], x, z),
+              ) + 0.65,
+          z,
+        ]);
+      }
+      traveled += length;
+    });
+    points[points.length - 1] = [...b];
+    return { ...path, points };
+  });
 }
 function localSites(count: number, seed: number): Point3[] {
   if (!count) return [];
@@ -488,17 +636,30 @@ export function buildWorldLayout(world: World): WorldLayout {
       // Compact coastal shelves sized to their actual lectures. The old layout
       // multiplied the largest cluster radius across both continents, creating
       // enormous empty interiors and long bridges between small study districts.
-      const widths = members.map(ti => (clusters[ti].columns - 1) * clusters[ti].span + Math.max(...clusters[ti].indices.map(i => radii[i])) * 2);
-      const heights = members.map(ti => (clusters[ti].rows - 1) * clusters[ti].span + Math.max(...clusters[ti].indices.map(i => radii[i])) * 2);
+      const widths = members.map(
+        (ti) =>
+          (clusters[ti].columns - 1) * clusters[ti].span +
+          Math.max(...clusters[ti].indices.map((i) => radii[i])) * 2,
+      );
+      const heights = members.map(
+        (ti) =>
+          (clusters[ti].rows - 1) * clusters[ti].span +
+          Math.max(...clusters[ti].indices.map((i) => radii[i])) * 2,
+      );
       const columns = Math.min(2, members.length);
-      const columnWidths = Array.from({ length: columns }, (_, col) => Math.max(...widths.filter((_, i) => i % columns === col)));
+      const columnWidths = Array.from({ length: columns }, (_, col) =>
+        Math.max(...widths.filter((_, i) => i % columns === col)),
+      );
       let rowZ = 0;
       members.forEach((ti, local) => {
         const c = clusters[ti];
         if (local > 0 && local % columns === 0)
           rowZ += Math.max(...heights.slice(local - columns, local)) + 55;
         const col = local % columns;
-        const anchorX = continentX + columnWidths.slice(0, col).reduce((a, b) => a + b + 55, 0) + widths[local] / 2;
+        const anchorX =
+          continentX +
+          columnWidths.slice(0, col).reduce((a, b) => a + b + 55, 0) +
+          widths[local] / 2;
         const anchorZ = -rowZ - heights[local] / 2;
         c.indices.forEach((index, i) => {
           const row = Math.floor(i / c.columns),
@@ -510,7 +671,8 @@ export function buildWorldLayout(world: World): WorldLayout {
           });
         });
       });
-      continentX += columnWidths.reduce((a, b) => a + b, 0) + (columns - 1) * 55 + 180;
+      continentX +=
+        columnWidths.reduce((a, b) => a + b, 0) + (columns - 1) * 55 + 180;
     });
   }
   const regions: RegionTerrain[] = groups.map((group, index) => {
@@ -616,15 +778,15 @@ export function buildWorldLayout(world: World): WorldLayout {
         ["cavern", "mountain", "canyon"].includes(region.biome.feature) &&
         region.checkpoints.indexOf(cp) === 2;
       const points = curve(
-        prior.position,
-        cp.position,
+        topicEntrance(prior),
+        topicEntrance(cp),
         (noise(hashText(cp.id)) - 0.5) * (bridge ? 16 : 9),
         (x, z, t) =>
           bridge
             ? prior.position[1] +
               (cp.position[1] - prior.position[1]) * t +
               Math.sin(t * Math.PI) * 5
-            : terrainHeight(region, x, z) + 0.65,
+            : levelCourts(region, x, z, terrainHeight(region, x, z)) + 0.65,
       );
       paths.push({
         id: `${parent}--${cp.id}`,
@@ -659,7 +821,7 @@ export function buildWorldLayout(world: World): WorldLayout {
       regionIndex: regions.length - 1,
       kind: "bridge",
       points: curve(
-        last.position,
+        topicEntrance(last),
         gate,
         4,
         (_x, _z, t) =>
@@ -718,7 +880,15 @@ export function buildWorldLayout(world: World): WorldLayout {
       accent: members[0]?.accent ?? "#b4d2ff",
     };
   });
-  return { faculties, territories, regions, checkpoints, paths, gate, bounds };
+  return {
+    faculties,
+    territories,
+    regions,
+    checkpoints,
+    paths: courtyardPaths(paths, checkpoints, regions),
+    gate,
+    bounds,
+  };
 }
 export function routeBetween(
   layout: WorldLayout,
@@ -744,16 +914,32 @@ export function routeBetween(
 }
 
 /** Retarget on the current road instead of completing an obsolete journey first. */
-export function routeFromPosition(layout: WorldLayout, position: Point3, to: string): Point3[] {
-  let closest: { path: WorldPath; index: number } | undefined, nearest = Infinity;
-  for (const path of layout.paths) path.points.forEach((point, index) => {
-    const d = distance(point, position);
-    if (d < nearest) { nearest = d; closest = { path, index }; }
-  });
+export function routeFromPosition(
+  layout: WorldLayout,
+  position: Point3,
+  to: string,
+): Point3[] {
+  let closest: { path: WorldPath; index: number } | undefined,
+    nearest = Infinity;
+  for (const path of layout.paths)
+    path.points.forEach((point, index) => {
+      const d = distance(point, position);
+      if (d < nearest) {
+        nearest = d;
+        closest = { path, index };
+      }
+    });
   if (!closest) return [];
   const { path, index } = closest;
-  const a = [...path.points.slice(0, index + 1).reverse(), ...routeBetween(layout, path.from, to)];
+  const a = [
+    ...path.points.slice(0, index + 1).reverse(),
+    ...routeBetween(layout, path.from, to),
+  ];
   const b = [...path.points.slice(index), ...routeBetween(layout, path.to, to)];
-  const length = (points: Point3[]) => points.reduce((sum, p, i) => sum + distance(i ? points[i - 1] : position, p), 0);
+  const length = (points: Point3[]) =>
+    points.reduce(
+      (sum, p, i) => sum + distance(i ? points[i - 1] : position, p),
+      0,
+    );
   return length(a) < length(b) ? a : b;
 }

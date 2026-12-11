@@ -22,6 +22,14 @@ export const progressSchema = z.object({
   dateOverrides: z.record(z.string(), examSchema),
 });
 export const settingsSchema = z.object({
+  topicPanel: z
+    .object({
+      left: z.number().finite().nonnegative(),
+      top: z.number().finite().nonnegative(),
+      width: z.number().finite().positive(),
+      height: z.number().finite().positive(),
+    })
+    .optional(),
   quality: z.enum(["low", "high"]),
   reducedMotion: z.boolean(),
   listMode: z.boolean(),

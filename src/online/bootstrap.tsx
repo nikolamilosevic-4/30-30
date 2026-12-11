@@ -1,5 +1,6 @@
 import { useEffect, useState, type ComponentType } from "react";
-import { supabase, signInGoogle } from "./config";
+import { supabase } from "./config";
+import { PublicLobby, readLoginIntent, clearLoginIntent } from "./public-lobby";
 import "../profiles.css";
 export default function OnlineBootstrap() {
   const [App, setApp] = useState<ComponentType | null>(null),
@@ -36,6 +37,20 @@ export default function OnlineBootstrap() {
     void (async () => {
       const membership = await supabase.rpc("mq_join_group");
       if (membership.error) throw membership.error;
+      const intent = readLoginIntent();
+      if (intent?.kind === "open") {
+        const owner = await supabase.rpc("mq_owns_public_player", {
+          p_id: intent.publicId,
+        });
+        if (owner.error) throw owner.error;
+        if (owner.data !== true) {
+          clearLoginIntent();
+          sessionStorage.setItem(
+            "road-to-30-login-notice",
+            "This Google account does not own the selected profile. Choose your own profile or switch Google accounts.",
+          );
+        }
+      }
       const { data, error } = await supabase
         .from("mq_content")
         .select("id,payload");
@@ -66,23 +81,12 @@ export default function OnlineBootstrap() {
     };
   }, [uid]);
   if (App && uid) return <App key={uid} />;
+  if (!uid) return <PublicLobby authError={error} />;
   return (
     <main className="profiles-screen">
       <header className="profiles-brand">Road to 30/30</header>
       <section className="online-login">
         <h1>{uid ? "Loading your courses" : "Who's studying?"}</h1>
-        {!uid && (
-          <button
-            className="button primary"
-            onClick={() =>
-              void signInGoogle().then((r) => {
-                if (r.error) setError(r.error.message);
-              })
-            }
-          >
-            Continue with Google
-          </button>
-        )}
         {loading && <p role="status">Connecting…</p>}
         {error && (
           <p className="error" role="alert">

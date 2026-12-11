@@ -39,6 +39,8 @@ export const navigationSchema = z.object({
 });
 export type ProfileNavigation = z.infer<typeof navigationSchema>;
 export const profileDetailsSchema = z.object({
+  // Absence means private; old profiles and backups never acquire consent implicitly.
+  publicSummaryConsent: z.boolean().optional(),
   firstName: z.string().trim().min(1, "Enter a first name.").max(40),
   lastName: z.string().trim().max(60),
   avatarId: z
@@ -665,7 +667,10 @@ export class ProfileRepository {
 export class ProfileSession {
   private tail: Promise<unknown> = Promise.resolve();
   constructor(
-    public repository: Pick<ProfileRepository, "save" | "setOnboarding" | "files" | "load">,
+    public repository: Pick<
+      ProfileRepository,
+      "save" | "setOnboarding" | "files" | "load"
+    >,
     public profile: Profile,
     public shared: SharedContent,
   ) {}

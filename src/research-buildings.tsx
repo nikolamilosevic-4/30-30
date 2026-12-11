@@ -280,11 +280,10 @@ export const ResearchBuilding = memo(function ResearchBuilding({
             title={site.title}
             onClick={() => onOpen(site.id)}
           >
-            <span>RESEARCH OUTPOST · {kinds[site.architecture]}</span>
+            <span>Research Papers</span>
             <strong>{site.title}</strong>
             <small>
-              {done}/{total} reviewed · {percent.toFixed(0)}% · Always
-              accessible
+              {done}/{total} reviewed · {percent.toFixed(0)}%
             </small>
           </button>
         </SceneLabel>

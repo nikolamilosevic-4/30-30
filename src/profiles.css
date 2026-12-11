@@ -38,12 +38,21 @@
 .score-button{display:block;background:transparent;padding:0 0 8px;width:100%;color:#badfd5}.score-button strong{font-size:20px;font-weight:550;font-variant-numeric:tabular-nums}.score-track{display:block;margin-top:8px;height:3px;background:#91b5bd26;border-radius:3px;overflow:hidden}.score-track>span{display:block;height:100%;background:#a9d8c9;transition:width .25s}
 .score-details{display:none;position:absolute;z-index:110;left:50%;transform:translateX(-50%);top:100%;width:260px;max-width:85vw;border:1px solid #64839780;border-radius:10px;padding:14px;background:#172534;box-shadow:0 12px 30px #0007;text-align:left;color:#c5d6e0}.score-details.expanded,.competitive-score:hover .score-details,.competitive-score:focus-within .score-details{display:block}.score-details>span{display:block;font-size:11px;line-height:1.55;margin-bottom:12px}.score-details b{display:block;font-size:14px;color:#bdddd4}.score-details small{color:#8eabbc;font-size:10px}
 .profile-grid {
+  margin-top: 36px;
   display: flex;
   align-items: flex-start;
   flex-wrap: wrap;
   justify-content: center;
   gap: 30px 24px;
 }
+.public-score strong { font-size: 20px; font-weight: 550; color: #badfd5; font-variant-numeric: tabular-nums; }
+.add-profile .portrait-frame > span { font-size: 68px; font-weight: 200; line-height: 1; }
+.public-profile-consent { display: flex; gap: 12px; align-items: flex-start; margin: 24px 0; padding: 18px; border: 1px solid #72899a40; border-radius: 10px; font-size: 13px; line-height: 1.5; }
+.public-profile-consent input { width: 18px; height: 18px; flex-shrink: 0; }
+.public-profile-consent small { display: block; color: #9aafbd; margin-top: 4px; }
+.public-board .community-toggle { display: flex; align-items: center; gap: 12px; width: 100%; padding: 18px; background: transparent; color: #c9dbe5; text-align: left; }
+.public-board .community-toggle > span { flex: 1; }
+.public-board .community-body { padding: 6px 18px 22px; }
 .profile-tile {
   width: 174px;
   padding: 0;

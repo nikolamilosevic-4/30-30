@@ -421,6 +421,7 @@ export interface Progress {
   dateOverrides: Record<string, Exam>;
 }
 export interface Settings {
+  topicPanel?: import('./panel-window').PanelBounds;
   quality: "low" | "high";
   reducedMotion: boolean;
   listMode: boolean;
@@ -470,6 +471,20 @@ export function toggleTask(
 ): Progress {
   // Prerequisite IDs remain source metadata; study access is deliberately nonlinear.
   return { ...p, tasks: { ...p.tasks, [task.id]: !p.tasks[task.id] } };
+}
+/** One atomic core-curriculum edit; research and all other saved fields are untouched. */
+export function setTopicLearned(
+  p: Progress,
+  level: Level,
+  learned: boolean,
+): Progress {
+  return {
+    ...p,
+    tasks: {
+      ...p.tasks,
+      ...Object.fromEntries(level.tasks.map((t) => [t.id, learned])),
+    },
+  };
 }
 export function metrics(world: World, p: Progress) {
   const tasks = world.levels.flatMap((l) => l.tasks).filter((t) => t.required),

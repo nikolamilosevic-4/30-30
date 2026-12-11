@@ -30,6 +30,7 @@ export function InteractionControls({
     gestures.set(canvas, guard);
     const refresh = () => state.events.update?.();
     const down = (e: PointerEvent) => {
+      if ((e.target as Element)?.closest?.("[data-scene-ui]")) return;
       zoom.current = null;
       // Touch taps need no preceding pointermove to establish their canvas target.
       guard.inside = e.target === canvas;
@@ -54,6 +55,7 @@ export function InteractionControls({
       leave();
     };
     const wheel = (e: WheelEvent) => {
+      if ((e.target as Element)?.closest?.("[data-scene-ui]")) return;
       const control = state.controls as unknown as OrbitControls | null;
       if (!control?.enabled || !control.enableZoom) return;
       e.preventDefault();
@@ -74,6 +76,12 @@ export function InteractionControls({
       control.dispatchEvent({ type: "start", target: control });
     };
     const click = (e: MouseEvent) => {
+      if (
+        (e.target as Element)?.closest?.("[data-scene-ui]") &&
+        !guard.origins.size &&
+        performance.now() >= guard.until
+      )
+        return;
       if (e.detail && (guard.dragged || performance.now() < guard.until)) {
         e.stopImmediatePropagation();
         e.preventDefault();

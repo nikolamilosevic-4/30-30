@@ -19,13 +19,19 @@ import {
 } from "three";
 import { AvatarModel } from "./avatar-model";
 import { flightDuration, flightPosition } from "./flight";
+import { walkingRoute, type TravelKind } from "./walking";
 import {
-  walkingRoute,
-  prepareWalk,
-  sampleWalk,
-  type TravelKind,
-} from "./walking";
-import { noPick } from "./interaction";
+  avatarEnvelope,
+  EXPLORER_SCALE,
+  MotionSurface,
+} from "./motion-surface";
+import {
+  planSafeWalk,
+  sampleSafeWalk,
+  walkingSpeed,
+  type SafeWalk,
+} from "./safe-travel";
+import { gestures, noPick } from "./interaction";
 import type { OrbitControls as OrbitImpl } from "three-stdlib";
 import { Check } from "lucide-react";
 import {
@@ -38,6 +44,7 @@ import {
 import { regionProgress } from "./regions";
 import {
   distance,
+  topicEntrance,
   type NavigationTelemetry,
   type Point3,
   type RegionTerrain,
@@ -105,6 +112,10 @@ const Checkpoint = memo(function Checkpoint({
   accent,
   reduced,
   onLevel,
+  onLearned,
+  active,
+  onHover,
+  onLeave,
 }: {
   cp: WorldCheckpoint;
   order: number;
@@ -116,9 +127,39 @@ const Checkpoint = memo(function Checkpoint({
   accent: string;
   reduced: boolean;
   onLevel: (id: string) => void;
+  onLearned: (id: string, learned: boolean) => void;
+  active: boolean;
+  onHover: (id: string) => void;
+  onLeave: (id: string) => void;
 }) {
-  const [hovered, setHovered] = useState(false);
-  const [labelHovered, setLabelHovered] = useState(false);
+  const exitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const labelInside = useRef(false),
+    labelElement = useRef<HTMLDivElement>(null);
+  const [surfaceHovered, setSurfaceHovered] = useState(false),
+    [labelHovered, setLabelHovered] = useState(false);
+  const { gl } = useThree();
+  const pointerType = useRef("");
+  const enter = () => {
+    if (exitTimer.current) clearTimeout(exitTimer.current);
+    onHover(cp.id);
+  };
+  const leave = () => {
+    if (labelInside.current) return;
+    if (exitTimer.current) clearTimeout(exitTimer.current);
+    exitTimer.current = setTimeout(() => {
+      if (
+        !labelInside.current &&
+        !labelElement.current?.contains(document.activeElement)
+      )
+        onLeave(cp.id);
+    }, 500);
+  };
+  useEffect(
+    () => () => {
+      if (exitTimer.current) clearTimeout(exitTimer.current);
+    },
+    [],
+  );
   const group = useRef<Group>(null),
     burst = useRef<Mesh>(null),
     material = useRef<MeshBasicMaterial>(null),
@@ -129,6 +170,17 @@ const Checkpoint = memo(function Checkpoint({
     previous.current = complete;
   }, [complete, reduced]);
   useFrame((_, dt) => {
+    const guard = gestures.get(gl.domElement);
+    if (
+      active &&
+      guard &&
+      ((guard.dragged && guard.origins.size > 0) ||
+        performance.now() < guard.until)
+    ) {
+      onLeave(cp.id);
+      setSurfaceHovered(false);
+      setLabelHovered(false);
+    }
     if (burst.current && material.current) {
       life.current = Math.max(0, life.current - dt);
       const t = 1 - life.current / 3;
@@ -146,16 +198,22 @@ const Checkpoint = memo(function Checkpoint({
       userData={{ checkpointId: cp.id, topicNumber: cp.level.order }}
       onClick={(e) => {
         e.stopPropagation();
-        onLevel(cp.id);
+        if (pointerType.current === "touch") enter();
+        else onLevel(cp.id);
+      }}
+      onPointerDown={(e) => {
+        pointerType.current = e.pointerType;
       }}
       onPointerOver={(e) => {
         e.stopPropagation();
         document.body.style.cursor = "pointer";
-        setHovered(true);
+        setSurfaceHovered(true);
+        enter();
       }}
       onPointerOut={() => {
         document.body.style.cursor = "";
-        setHovered(false);
+        setSurfaceHovered(false);
+        leave();
       }}
     >
       <ArchitectureModel
@@ -164,6 +222,14 @@ const Checkpoint = memo(function Checkpoint({
         simple={lowDetail}
         lit
       />
+      <mesh position={[0, -0.5, 6.8]} receiveShadow name="topic-arrival-court">
+        <cylinderGeometry args={[3, 3.3, 0.75, 40]} />
+        <StoneMaterial color="#b9ae8e" />
+      </mesh>
+      <mesh position={[0, -0.42, 4.7]} receiveShadow>
+        <boxGeometry args={[3.4, 0.55, 2.8]} />
+        <StoneMaterial color="#b9ae8e" />
+      </mesh>
       <mesh position={[-3.15, 1.1, 2.4]} castShadow>
         <boxGeometry args={[0.14, 2.4, 0.14]} />
         <meshStandardMaterial color="#746346" metalness={0.4} roughness={0.7} />
@@ -176,7 +242,7 @@ const Checkpoint = memo(function Checkpoint({
           emissiveIntensity={0.2}
         />
       </mesh>
-      {(focused || hovered || labelHovered) && (
+      {(focused || surfaceHovered || labelHovered) && (
         <mesh
           raycast={noPick}
           position={[0, -0.04, 0]}
@@ -202,27 +268,71 @@ const Checkpoint = memo(function Checkpoint({
         />
       </mesh>
       <NumberMarker value={cp.level.order} color={color} />
-      {(showLabel || hovered || labelHovered) && (
+      {(showLabel || focused || active) && (
         <SceneLabel
           center
+          keepInView={active || focused}
           position={[0, 8.8, -1.5]}
-          zIndexRange={focused ? [25, 20] : [18, 1]}
+          zIndexRange={active ? [35, 30] : focused ? [25, 20] : [18, 1]}
         >
-          <button
+          <div
+            ref={labelElement}
             data-checkpoint-label={cp.id}
-            className={`topic-label ${compact ? "compact" : ""} ${complete ? "complete" : "active"} ${focused ? "focused" : ""}`}
-            aria-label={`Topic ${cp.level.order}: ${cp.level.title}${complete ? ", completed" : ", available"}`}
-            onClick={() => onLevel(cp.id)}
-            onPointerEnter={() => setLabelHovered(true)}
-            onPointerLeave={() => setLabelHovered(false)}
+            data-scene-ui
+            data-no-world-keys
+            className={`topic-label ${compact && !active && !focused ? "compact" : ""} ${complete ? "complete" : "active"} ${focused ? "focused" : ""} ${active || focused ? "expanded" : ""}`}
+            onPointerDown={(e) => {
+              pointerType.current = e.pointerType;
+              e.stopPropagation();
+            }}
+            onClick={(e) => e.stopPropagation()}
+            onPointerEnter={() => {
+              labelInside.current = true;
+              setLabelHovered(true);
+              enter();
+            }}
+            onPointerLeave={() => {
+              labelInside.current = false;
+              setLabelHovered(false);
+              leave();
+            }}
+            onFocus={enter}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) leave();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") onLeave(cp.id);
+            }}
           >
-            <span className="topic-label-number">
-              {complete ? <Check size={12} /> : "✦"}{" "}
-              {String(cp.level.order).padStart(2, "0")}
-            </span>
-            <span className="topic-label-name">{cp.level.title}</span>
-            <span className="topic-full-name">{cp.level.title}</span>
-          </button>
+            <button
+              type="button"
+              className="topic-label-title"
+              aria-label={`Topic ${cp.level.order}: ${cp.level.title}${complete ? ", completed" : ", available"}`}
+              onClick={(e) => {
+                if (e.detail && pointerType.current === "touch") enter();
+                else onLevel(cp.id);
+              }}
+            >
+              <span className="topic-label-number">
+                {complete ? <Check size={12} /> : "✦"}{" "}
+                {String(cp.level.order).padStart(2, "0")}
+              </span>
+              <span className="topic-label-name">{cp.level.title}</span>
+            </button>
+            {(active || focused) && (
+              <div className="topic-quick-actions">
+                <button type="button" onClick={() => onLevel(cp.id)}>
+                  Open Topic
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onLearned(cp.id, !complete)}
+                >
+                  {complete ? "Mark as Unlearned" : "Mark as Learned"}
+                </button>
+              </div>
+            )}
+          </div>
         </SceneLabel>
       )}
     </group>
@@ -301,8 +411,12 @@ function Traveler({
   reduced: boolean;
   avatarId: string;
 }) {
+  const { scene } = useThree();
+  const envelope = useMemo(() => avatarEnvelope(avatarId), [avatarId]);
   const resolve = (id: string) =>
-    layout.checkpoints.find((c) => c.id === id)?.position ??
+    (layout.checkpoints.find((c) => c.id === id)
+      ? topicEntrance(layout.checkpoints.find((c) => c.id === id)!)
+      : undefined) ??
     layout.outposts?.find((o) => o.id === id)?.position ??
     (id === "$exam" ? layout.gate : undefined);
   const initial = useRef<Point3>(resolve(initialId) ?? layout.gate),
@@ -317,35 +431,35 @@ function Traveler({
       clearance: number;
     } | null>(null);
   const [flying, setFlying] = useState(false),
-    [walking, setWalking] = useState(false);
-  const walk = useRef<
-    | (ReturnType<typeof prepareWalk> & { start: number; duration: number })
-    | null
-  >(null);
+    [walking, setWalking] = useState(false),
+    [jumping, setJumping] = useState(false);
+  const walk = useRef<(SafeWalk & { traveled: number; speed: number }) | null>(
+    null,
+  );
   const lastCommand = useRef("");
   useEffect(() => {
+    const surface = new MotionSurface(scene, layout);
+    const arrival = surface.arrival(initialId, envelope);
+    if (arrival) initial.current = arrival;
+    body.current?.position.set(...initial.current);
     telemetry.current.position = [...initial.current];
     telemetry.current.arrivedId = initialId;
-  }, [initialId, telemetry]);
+  }, [initialId, telemetry, scene, layout, envelope]);
   useEffect(() => {
     const key = `${travelCommand}:${travelKind}:${targetId}`;
     if (!targetId || key === lastCommand.current) return;
     if (targetId === "$exam" && metrics(world, progress).percent !== 100)
       return;
-    const to =
-      layout.checkpoints.find((c) => c.id === targetId)?.position ??
-      layout.outposts?.find((o) => o.id === targetId)?.position ??
-      (targetId === "$exam" ? layout.gate : undefined);
+    const surface = new MotionSurface(scene, layout);
+    const to = surface.arrival(targetId, envelope);
     if (!to) return;
     lastCommand.current = key;
-    const from = [...telemetry.current.position] as Point3,
-      dx = to[0] - from[0],
-      dz = to[2] - from[2],
-      length = Math.hypot(dx, dz);
+    const from = [...telemetry.current.position] as Point3;
     flight.current = null;
     walk.current = null;
     setFlying(false);
     setWalking(false);
+    setJumping(false);
     destination.current = targetId;
     if (new Vector3(...from).distanceTo(new Vector3(...to)) < 0.05) {
       telemetry.current.arrivedId = targetId;
@@ -354,67 +468,64 @@ function Traveler({
       return;
     }
     if (travelKind === "walk") {
-      const path = prepareWalk(walkingRoute(layout, from, targetId));
-      if (!path.points.length) {
-        telemetry.current.moving = false;
+      const path = planSafeWalk(
+        walkingRoute(layout, from, targetId),
+        to,
+        surface,
+        envelope,
+      );
+      if (path) {
+        walk.current = { ...path, traveled: 0, speed: 0 };
+        setWalking(true);
+        telemetry.current.moving = true;
+        telemetry.current.motion = "walk";
         return;
       }
-      walk.current = {
-        ...path,
-        start: performance.now(),
-        duration: Math.max(0.7, path.total / 14),
-      };
-      setWalking(true);
-      telemetry.current.moving = true;
-      telemetry.current.motion = "walk";
-      return;
-    }
-    let peak = Math.max(from[1], to[1]);
-    for (const r of layout.regions) {
-      const t = Math.max(
-        0,
-        Math.min(
-          1,
-          ((r.center[0] - from[0]) * dx + (r.center[2] - from[2]) * dz) /
-            (length * length || 1),
-        ),
-      );
-      if (
-        Math.hypot(
-          from[0] + t * dx - r.center[0],
-          from[2] + t * dz - r.center[2],
-        ) < r.radius
-      )
-        peak = Math.max(peak, r.center[1] + r.biome.relief * 3.5 + 12);
+      // If a future imported landscape has no walkable corridor, clear it by
+      // levitation instead of falling through geometry or stranding the player.
     }
     flight.current = {
       from,
       to: [...to],
       start: performance.now(),
       duration: flightDuration(from, to),
-      clearance: Math.max(
-        7,
-        Math.min(32, length * 0.08),
-        peak - Math.max(from[1], to[1]) + 6,
-      ),
+      clearance: Math.max(7, surface.flightClearance(from, to, envelope)),
     };
     destination.current = targetId;
     setFlying(true);
     telemetry.current.moving = true;
     telemetry.current.motion = "fly";
-  }, [targetId, travelKind, travelCommand, layout, world, progress, telemetry]);
+  }, [
+    targetId,
+    travelKind,
+    travelCommand,
+    layout,
+    world,
+    progress,
+    telemetry,
+    scene,
+    envelope,
+  ]);
   useFrame(({ clock }, dt) => {
     if (!body.current) return;
     const f = flight.current;
     const w = walk.current;
     if (w) {
-      const t = reduced
-        ? 1
-        : Math.min(1, (performance.now() - w.start) / (w.duration * 1000));
-      const eased = t * t * (3 - 2 * t),
-        traveled = eased * w.total;
-      const p = sampleWalk(w, traveled),
-        ahead = sampleWalk(w, Math.min(w.total, traveled + 0.5));
+      const state = sampleSafeWalk(w, w.traveled);
+      w.speed = walkingSpeed(w.speed, state.bridge, Math.min(dt, 0.1));
+      const arrivalSpeed = Math.min(
+        w.speed,
+        Math.max(1.5, (w.total - w.traveled) * 5),
+      );
+      w.traveled = reduced
+        ? w.total
+        : Math.min(w.total, w.traveled + arrivalSpeed * Math.min(dt, 0.1));
+      const sample = sampleSafeWalk(w, w.traveled),
+        p = sample.position,
+        ahead = sampleSafeWalk(w, Math.min(w.total, w.traveled + 0.5)).position;
+      telemetry.current.speed = arrivalSpeed;
+      telemetry.current.jumping = sample.jumping;
+      if (jumping !== sample.jumping) setJumping(sample.jumping);
       body.current.position.set(...p);
       if (Math.hypot(ahead[0] - p[0], ahead[2] - p[2]) > 0.001) {
         const angle =
@@ -424,9 +535,10 @@ function Traveler({
           Math.atan2(Math.sin(angle), Math.cos(angle)) *
           (1 - Math.exp(-dt * 12));
       }
-      if (t === 1) {
+      if (w.traveled === w.total) {
         walk.current = null;
         setWalking(false);
+        setJumping(false);
         telemetry.current.arrivedId = destination.current;
       }
     }
@@ -454,6 +566,10 @@ function Traveler({
       : flight.current
         ? "fly"
         : "idle";
+    if (!walk.current) {
+      telemetry.current.speed = 0;
+      telemetry.current.jumping = false;
+    }
     if (model.current) {
       model.current.position.y = reduced
         ? 0
@@ -473,13 +589,14 @@ function Traveler({
       ref={body}
       position={initial.current}
       name="study-traveler"
-      scale={1.5}
+      scale={EXPLORER_SCALE}
     >
       <group ref={model}>
         <AvatarModel
           avatarId={avatarId}
           flying={flying}
           walking={walking}
+          jumping={jumping}
           reduced={reduced}
         />
       </group>
@@ -707,6 +824,8 @@ function Camera({
         triangles: String(gl.info.render.triangles),
         traveling: String(telemetry.current.moving),
         travelKind: telemetry.current.motion ?? "idle",
+        walkingSpeed: String(telemetry.current.speed ?? 0),
+        jumping: String(telemetry.current.jumping ?? false),
         arrivedCheckpoint: telemetry.current.arrivedId,
         travelerPosition: telemetry.current.position
           .map((n) => n.toFixed(2))
@@ -771,6 +890,7 @@ export function Exploration({
   travelKind,
   travelCommand,
   onLevel,
+  onLearned,
   onRegion,
   onTerritory,
   onExam,
@@ -795,6 +915,7 @@ export function Exploration({
   travelKind: TravelKind;
   travelCommand: number;
   onLevel: (id: string) => void;
+  onLearned: (id: string, learned: boolean) => void;
   onRegion: (index: number) => void;
   onTerritory: (index: number) => void;
   onExam: () => void;
@@ -813,10 +934,15 @@ export function Exploration({
       "$exam",
   );
   const focus = layout.checkpoints.find((cp) => cp.id === focusId);
+  const [activeTopic, setActiveTopic] = useState<string | null>(null);
   const groupedPaths = useMemo(
     () =>
       layout.regions.map((r) =>
-        layout.paths.filter((p) => p.regionIndex === r.index),
+        layout.paths.filter(
+          (p) =>
+            p.regionIndex === r.index ||
+            r.checkpoints.some((c) => c.id === p.from),
+        ),
       ),
     [layout],
   );
@@ -961,6 +1087,12 @@ export function Exploration({
           accent={layout.regions[cp.regionIndex].biome.accent}
           reduced={settings.reducedMotion}
           onLevel={onLevel}
+          onLearned={onLearned}
+          active={activeTopic === cp.id}
+          onHover={setActiveTopic}
+          onLeave={(id) =>
+            setActiveTopic((current) => (current === id ? null : current))
+          }
         />
       ))}
       <Monument

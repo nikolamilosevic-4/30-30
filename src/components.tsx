@@ -29,6 +29,11 @@ import {
 } from "./domain";
 import { exportFile, previewImport, type MergePreview } from "./persistence";
 import { useGameTour } from "./tour";
+import {
+  usePanelWindow,
+  type PanelEdge,
+  type PanelWindowPreference,
+} from "./panel-window";
 
 export function Modal({
   title,
@@ -37,6 +42,7 @@ export function Modal({
   onClose,
   wide = false,
   side = false,
+  windowPreference,
 }: {
   title: string;
   eyebrow?: string;
@@ -44,7 +50,9 @@ export function Modal({
   onClose: () => void;
   wide?: boolean;
   side?: boolean;
+  windowPreference?: PanelWindowPreference;
 }) {
+  const floating = usePanelWindow(windowPreference);
   const touring = useGameTour()?.step != null;
   const ref = useRef<HTMLDivElement>(null),
     prior = useRef(document.activeElement as HTMLElement | null),
@@ -101,9 +109,37 @@ export function Modal({
         aria-modal={!touring}
         aria-label={title}
         tabIndex={-1}
-        className={`panel ${wide ? "panel-wide" : ""} ${side ? "side-panel" : ""}`}
+        className={`panel ${wide ? "panel-wide" : ""} ${side ? "side-panel" : ""} ${windowPreference ? "topic-window" : ""}`}
+        style={floating.style}
+        data-no-world-keys
+        onPointerDown={
+          windowPreference ? (e) => e.stopPropagation() : undefined
+        }
+        onWheel={windowPreference ? (e) => e.stopPropagation() : undefined}
       >
-        <header className="panel-heading">
+        <header
+          className="panel-heading"
+          tabIndex={windowPreference && !floating.mobile ? 0 : undefined}
+          aria-label={windowPreference ? "Move topic panel" : undefined}
+          title={
+            windowPreference && !floating.mobile
+              ? "Drag to move · Double-click to reset · Arrow keys to move"
+              : undefined
+          }
+          onPointerDown={(e) => floating.start(e, "move")}
+          onPointerMove={floating.move}
+          onPointerUp={floating.end}
+          onPointerCancel={floating.cancel}
+          onDoubleClick={(e) => {
+            if (!(e.target as Element).closest("button")) floating.reset();
+          }}
+          onKeyDown={(e) => {
+            if (e.target === e.currentTarget && floating.keys(e.key, "move")) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }}
+        >
           <div>
             {eyebrow && <span className="eyebrow">{eyebrow}</span>}
             <h2>{title}</h2>
@@ -117,6 +153,29 @@ export function Modal({
           </button>
         </header>
         {children}
+        {windowPreference &&
+          !floating.mobile &&
+          (["n", "s", "e", "w", "ne", "nw", "se", "sw"] as PanelEdge[]).map(
+            (edge) => (
+              <div
+                key={edge}
+                className={`panel-resize-handle resize-${edge}`}
+                role="separator"
+                aria-label={`Resize topic panel ${edge}`}
+                tabIndex={0}
+                onPointerDown={(e) => floating.start(e, edge)}
+                onPointerMove={floating.move}
+                onPointerUp={floating.end}
+                onPointerCancel={floating.cancel}
+                onKeyDown={(e) => {
+                  if (floating.keys(e.key, edge)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }
+                }}
+              />
+            ),
+          )}
       </section>
     </div>
   );
@@ -151,6 +210,7 @@ export function Checklist({
   onExam,
   onNext,
   relatedResearch,
+  onPanelBounds,
 }: {
   world: World;
   level: Level;
@@ -161,6 +221,7 @@ export function Checklist({
   onExam: () => void;
   onNext: (id: string) => void;
   relatedResearch?: ReactNode;
+  onPanelBounds?: PanelWindowPreference["onChange"];
 }) {
   const tasks = level.tasks.filter((t) => t.required),
     done = tasks.filter((t) => data.progress.tasks[t.id]).length,
@@ -181,6 +242,10 @@ export function Checklist({
       eyebrow={`TOPIC ${String(level.order).padStart(2, "0")} · ${studyRegions(world).find((r) => r.levels.some((l) => l.id === level.id))?.title ?? world.title}`}
       onClose={onClose}
       side
+      windowPreference={onPanelBounds ? {
+        bounds: data.settings.topicPanel,
+        onChange: onPanelBounds,
+      } : undefined}
     >
       <div className="panel-body">
         <div className="completion-line">

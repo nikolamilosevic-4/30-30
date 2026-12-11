@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -18,7 +19,8 @@ import {
 import { ProfileEditor, BackupInput } from "../profile-ui";
 import { ResearchFilesContext } from "../research-files";
 import { avatarPortrait } from "../avatars";
-import { ACADEMIC_INTRO, type PlayerSummary } from "../academic";
+import { type PlayerSummary } from "../academic";
+import { clearLoginIntent, readLoginIntent } from "./public-lobby";
 import { CompetitiveScore } from "../competitive-score";
 import { CommunityBoard } from "../community-ui";
 import { exportFile } from "../persistence";
@@ -46,6 +48,26 @@ export function OnlineProfileApp({
     [restore, setRestore] = useState<ProfileBackup | null>(null),
     [pending, setPending] = useState(false);
   const own = collection?.profiles[0] ?? null;
+  const entered = useRef(false);
+  useEffect(() => {
+    if (!repo || !collection || entered.current) return;
+    entered.current = true;
+    const intent = readLoginIntent();
+    clearLoginIntent();
+    const notice = sessionStorage.getItem("road-to-30-login-notice");
+    sessionStorage.removeItem("road-to-30-login-notice");
+    if (notice) setError(notice);
+    if (intent?.kind === "create") {
+      if (own)
+        setError(
+          "This Google account already has a profile. Open or manage it below.",
+        );
+      else setEditing(true);
+    }
+    if (intent?.kind === "open" && own) open();
+    if (intent?.kind === "board") setBoardInitiallyOpen(true);
+  });
+  const [boardInitiallyOpen, setBoardInitiallyOpen] = useState(false);
   const tourLobby = !!session && (tour?.step === 1 || tour?.step === 2),
     tourEditor = !!session && tour?.step === 12;
   const refresh = useCallback(async (r: OnlineRepository) => {
@@ -167,6 +189,7 @@ export function OnlineProfileApp({
           busy={busy}
           touring={tourEditor}
           storageLocation="your online account"
+          publicConsent
           onCancel={() => (tourEditor ? void tour?.go(11) : setEditing(false))}
           onSave={(details) =>
             void run(async () => {
@@ -176,7 +199,14 @@ export function OnlineProfileApp({
                   details,
                 );
                 if (tourEditor) session!.profile = updated;
-              } else await repo!.create(details);
+              } else {
+                const created = await repo!.create(details);
+                const c = await repo!.load();
+                const next = new ProfileSession(repo!, created, c.shared);
+                await next.setOnboarding("started");
+                setSession(next);
+                tour?.begin(created.id, created.navigation);
+              }
               await refresh(repo!);
               setEditing(false);
             })
@@ -204,9 +234,6 @@ export function OnlineProfileApp({
           aria-label="Profile selection"
         >
           <h1>Who's studying?</h1>
-          <p className="academic-intro" data-tour="academic-foundation">
-            {ACADEMIC_INTRO}
-          </p>
           <div className="profile-grid">
             {players.map((p) => (
               <div className="profile-entry" key={p.id} data-profile-id={p.id}>
@@ -239,7 +266,7 @@ export function OnlineProfileApp({
                 <div className="portrait-frame">
                   <span aria-hidden="true">＋</span>
                 </div>
-                <span className="profile-name">Create my profile</span>
+                <span className="profile-name">Add Profile</span>
               </button>
             )}
           </div>
@@ -321,7 +348,7 @@ export function OnlineProfileApp({
               gateway={repo.community}
               players={players.filter((p) => p.id === repo.uid)}
               initialActorId={own ? repo.uid : ""}
-              forceOpen={tour?.step === 2}
+              forceOpen={tour?.step === 2 || boardInitiallyOpen}
               previewOnly={tourLobby}
             />
           )}

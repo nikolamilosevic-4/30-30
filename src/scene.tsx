@@ -122,6 +122,7 @@ export default function GameScene({
   travelCommand,
   onWorld,
   onLevel,
+  onLearned,
   onRegion,
   onTerritory,
   onExam,
@@ -149,6 +150,7 @@ export default function GameScene({
   travelCommand: number;
   onWorld: (id: string) => void;
   onLevel: (id: string) => void;
+  onLearned: (id: string, learned: boolean) => void;
   onRegion: (index: number) => void;
   onTerritory: (index: number) => void;
   onExam: () => void;
@@ -271,6 +273,7 @@ export default function GameScene({
               travelKind={travelKind}
               travelCommand={travelCommand}
               onLevel={onLevel}
+              onLearned={onLearned}
               onRegion={onRegion}
               onTerritory={onTerritory}
               onExam={onExam}

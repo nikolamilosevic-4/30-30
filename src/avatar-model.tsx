@@ -8,11 +8,13 @@ export function AvatarModel({
   avatarId,
   flying = false,
   walking = false,
+  jumping = false,
   reduced = false,
 }: {
   avatarId: string;
   flying?: boolean;
   walking?: boolean;
+  jumping?: boolean;
   reduced?: boolean;
 }) {
   const figure = useMemo(() => buildAvatarFigure(avatarId), [avatarId]);
@@ -39,11 +41,13 @@ export function AvatarModel({
   );
   useFrame(({ clock }, dt) => {
     const stride =
-      reduced || !walking ? 0 : Math.sin(clock.elapsedTime * 9) * 0.38;
+      reduced || !walking || jumping
+        ? 0
+        : Math.sin(clock.elapsedTime * 9) * 0.38;
     legs.forEach((leg, i) => {
       if (leg)
         leg.rotation.x +=
-          ((i ? stride : -stride) - leg.rotation.x) *
+          ((jumping ? -0.28 : i ? stride : -stride) - leg.rotation.x) *
           (reduced ? 1 : 1 - Math.exp(-dt * 14));
     });
     arms.forEach((arm, i) => {
@@ -51,7 +55,7 @@ export function AvatarModel({
       const sign = i ? -1 : 1;
       const target =
         sign *
-        ((flying ? -0.32 : 0.08) +
+        ((flying || jumping ? -0.32 : 0.08) +
           (reduced ? 0 : Math.sin(clock.elapsedTime * 2.2) * 0.025));
       arm.rotation.z +=
         (target - arm.rotation.z) * (reduced ? 1 : 1 - Math.exp(-dt * 9));

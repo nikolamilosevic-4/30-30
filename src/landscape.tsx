@@ -25,6 +25,7 @@ import {
   noise,
   shorelineRadius,
   terrainHeight,
+  levelCourts,
   type Point3,
   type RegionTerrain,
   type WorldPath,
@@ -63,7 +64,12 @@ export function landscapeField(region: RegionTerrain, paths: WorldPath[]) {
     const erosion =
       Math.sin(x * 0.18) * Math.cos(z * 0.13) * 1.4 +
       Math.sin(x * 0.071 + z * 0.1) * 2.2;
-    return terrainHeight(region, x, z) + shelter * (ridge + erosion);
+    return levelCourts(
+      region,
+      x,
+      z,
+      terrainHeight(region, x, z) + shelter * (ridge + erosion),
+    );
   };
   return { height, clearance };
 }

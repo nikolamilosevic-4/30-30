@@ -14,9 +14,14 @@ let labelSequence = 0;
 export const SceneLabelRoot = createContext<
   RefObject<HTMLDivElement | null> | undefined
 >(undefined);
-export function SceneLabel(props: ComponentProps<typeof Html>) {
+export function SceneLabel({
+  keepInView = false,
+  ...props
+}: ComponentProps<typeof Html> & { keepInView?: boolean }) {
   const portal = useContext(SceneLabelRoot);
   const anchor = useRef<Group>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const projected = useRef(new Vector3());
   const schedule = useRef({ slot: labelSequence++, last: -1 });
   const [hidden, setHidden] = useState(false);
   const ray = useRef(new Raycaster());
@@ -64,6 +69,29 @@ export function SceneLabel(props: ComponentProps<typeof Html>) {
     <group ref={anchor} position={props.position}>
       <Html
         {...props}
+        ref={content}
+        calculatePosition={
+          keepInView
+            ? (object, camera, size) => {
+                const p = object
+                  .getWorldPosition(projected.current)
+                  .project(camera);
+                const width = content.current?.offsetWidth || 226;
+                const height = content.current?.offsetHeight || 100;
+                const left = width / 2 + 12,
+                  right = size.width - left;
+                const top = (size.width < 700 ? 164 : 78) + height / 2;
+                const bottom = size.height - height / 2 - 112;
+                return [
+                  Math.max(left, Math.min(right, ((p.x + 1) * size.width) / 2)),
+                  Math.max(
+                    Math.min(top, bottom),
+                    Math.min(bottom, ((1 - p.y) * size.height) / 2),
+                  ),
+                ];
+              }
+            : props.calculatePosition
+        }
         position={[0, 0, 0]}
         style={{ ...props.style, visibility: hidden ? "hidden" : "visible" }}
         portal={portal as RefObject<HTMLElement>}

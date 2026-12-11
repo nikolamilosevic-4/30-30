@@ -239,7 +239,7 @@ export function ResearchArchive({
                   onNavigate(location.worldId, location.outpostId!)
                 }
               >
-                <MapPin size={15} /> Visit this research outpost
+                <MapPin size={15} /> Visit Research Papers
               </button>
             )}
           </div>
@@ -634,7 +634,7 @@ function ResearchCard({
                 )
               }
             >
-              <MapPin size={14} /> Show research outpost in 3D
+              <MapPin size={14} /> Show Research Papers in 3D
             </button>
             <details>
               <summary>Slide-to-topic mappings</summary>
