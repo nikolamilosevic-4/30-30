@@ -228,6 +228,58 @@ export class PointerGesture {
   }
 }
 export const gestures = new WeakMap<HTMLElement, PointerGesture>();
+
+// Pointer events arrive per finger. Sample the whole gesture once per frame
+// so a parallel slide doesn't momentarily look like a pinch or a twist.
+export class WorldTouches {
+  private points = new Map<number, Vector2>();
+  private previous: Vector2[] = [];
+  private dirty = false;
+
+  private rebase() {
+    this.previous = Array.from(this.points.values(), (p) => p.clone());
+    this.dirty = false;
+  }
+  down(id: number, x: number, y: number) {
+    this.points.set(id, new Vector2(x, y));
+    this.rebase();
+  }
+  move(id: number, x: number, y: number) {
+    const point = this.points.get(id);
+    if (!point) return;
+    point.set(x, y);
+    this.dirty = true;
+  }
+  up(id: number) {
+    if (this.points.delete(id)) this.rebase();
+  }
+  clear() {
+    this.points.clear();
+    this.rebase();
+  }
+  sample() {
+    if (!this.dirty || this.points.size > 2) return;
+    const [a, b] = this.points.values();
+    const [lastA, lastB] = this.previous;
+    this.dirty = false;
+    if (!b) {
+      const pan = a.clone().sub(lastA);
+      lastA.copy(a);
+      return { pan } as const;
+    }
+    const before = lastB.clone().sub(lastA);
+    const after = b.clone().sub(a);
+    const tilt = (a.y + b.y - lastA.y - lastB.y) / 2;
+    lastA.copy(a);
+    lastB.copy(b);
+    // At near-coincident fingertips a tiny movement could flip the camera.
+    if (Math.min(before.length(), after.length()) < 16) return;
+    const twist = Math.atan2(before.cross(after), before.dot(after));
+    const scale = before.length() / after.length();
+    return { tilt, twist, scale } as const;
+  }
+}
+
 export const preciseEvents: typeof events = (store) => {
   const manager = events(store);
   const occlusion = new Raycaster();

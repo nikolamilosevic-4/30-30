@@ -814,7 +814,11 @@ export function SettingsPanel({
         </p>
         <h3 className="section-title">Map controls</h3>
         <p className="muted">
-          Drag to orbit · Scroll to zoom · Right-drag to pan · ↑ ↓ ← → Walk
+          Drag to pan · Right-drag or Shift-drag to rotate and tilt · Scroll or pinch to zoom
+          <br />
+          Touch: drag to pan · Twist two fingers to rotate · Slide both up or down to tilt
+          <br />
+          Click or tap to select · ↑ ↓ ← → Walk
           <br />
           Number keys: enter a world · H: overworld · L: list view
           <br />

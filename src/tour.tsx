@@ -193,8 +193,8 @@ export function tourSteps(env: TourEnvironment) {
       text: env.listMode
         ? "Select a topic from the list. Switch to 3D in Settings when available."
         : phone
-          ? "Drag to orbit. Use two fingers to pan or pinch to zoom. Recenter returns to your explorer."
-          : "Drag to orbit, right-drag to pan and scroll or pinch to zoom. Recenter returns to your explorer.",
+          ? "Drag to pan. With two fingers, twist to rotate, slide up or down to tilt, or pinch to zoom. Tap to select. Recenter returns to your explorer."
+          : "Drag to pan. Right-drag or Shift-drag sideways to rotate and up or down to tilt. Scroll or pinch to zoom. Click to select. Recenter returns to your explorer.",
     },
     {
       title: "Find a field",

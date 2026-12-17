@@ -16,7 +16,6 @@ import {
   Raycaster,
   Vector3,
   MOUSE,
-  TOUCH,
 } from "three";
 import { AvatarModel } from "./avatar-model";
 import { flightDuration, flightPosition } from "./flight";
@@ -947,11 +946,12 @@ function Camera({
       enableZoom
       screenSpacePanning
       mouseButtons={{
-        LEFT: MOUSE.ROTATE,
+        LEFT: MOUSE.PAN,
         MIDDLE: MOUSE.DOLLY,
-        RIGHT: MOUSE.PAN,
+        RIGHT: MOUSE.ROTATE,
       }}
-      touches={{ ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN }}
+      // InteractionControls combines twist, tilt and pinch in one camera update.
+      touches={{}}
       dampingFactor={0.09}
       minDistance={12}
       maxDistance={Math.max(350, worldExtent * 3)}

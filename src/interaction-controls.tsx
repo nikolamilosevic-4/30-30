@@ -6,6 +6,7 @@ import {
   PerspectiveCamera,
   Quaternion,
   Raycaster,
+  Spherical,
   Vector3,
 } from "three";
 import {
@@ -15,6 +16,7 @@ import {
   gestures,
   pinchPixels,
   PointerGesture,
+  WorldTouches,
   TouchpadInput,
   TOUCHPAD_ZOOM,
   wheelDistance,
@@ -75,6 +77,7 @@ export function InteractionControls({
   const inRange = useMemo(() => layout && buildHoverRange(layout), [layout]);
   const syncPreview = useRef<() => void>(() => {});
   const recheckHover = useRef<() => void>(() => {});
+  const applyTouch = useRef<(() => void) | null>(null);
   const zoom = useRef<number | null>(null);
   const route = useRef<ReturnType<typeof fieldZoom>>(null);
   const precision = useRef(false);
@@ -100,6 +103,37 @@ export function InteractionControls({
     const canvas = state.gl.domElement,
       root = canvas.closest<HTMLElement>(".three-world")!;
     const guard = new PointerGesture();
+    const touches = layout ? new WorldTouches() : null;
+    if (touches) {
+      applyTouch.current = () => {
+        if (!guard.dragged) return;
+        const change = touches.sample();
+        const control = state.controls as unknown as OrbitControls | null;
+        const camera = state.camera;
+        const height = canvas.clientHeight;
+        if (!change || !control?.enabled || !(camera instanceof PerspectiveCamera) || !height)
+          return;
+        const offset = camera.position.clone().sub(control.target);
+        if (change.pan) {
+          // Translate the eye and target together at the depth of the map.
+          const units = 2 * offset.length() * Math.tan(camera.fov * Math.PI / 360) / height;
+          control.target.add(
+            new Vector3(-change.pan.x, change.pan.y, 0)
+              .applyQuaternion(camera.quaternion)
+              .multiplyScalar(units),
+          );
+        } else {
+          const orbit = new Spherical().setFromVector3(offset);
+          orbit.theta += change.twist;
+          orbit.phi -= change.tilt * Math.PI / height;
+          orbit.phi = Math.max(control.minPolarAngle, Math.min(control.maxPolarAngle, orbit.phi));
+          orbit.radius = Math.max(control.minDistance, Math.min(control.maxDistance, orbit.radius * change.scale));
+          offset.setFromSpherical(orbit);
+        }
+        camera.position.copy(control.target).add(offset);
+        control.update();
+      };
+    }
     const picker = new Raycaster();
     const pressed = new Map<number, string | null>();
     let activeHover: DestinationHover | null = null;
@@ -239,6 +273,7 @@ export function InteractionControls({
       guard.inside = true;
       guard.down(e.pointerId, e.clientX, e.clientY, e.button);
       if (e.pointerType === "touch") {
+        touches?.down(e.pointerId, e.clientX, e.clientY);
         point = null;
         showHover(null);
       }
@@ -249,9 +284,16 @@ export function InteractionControls({
     };
     const move = (e: PointerEvent) => {
       guard.move(e.pointerId, e.clientX, e.clientY);
-      if (guard.origins.has(e.pointerId) && guard.dragged && (e.buttons === 2 || e.ctrlKey || e.metaKey || e.shiftKey))
-        panned.current = true;
-      if (e.pointerType === "touch") return;
+      if (guard.origins.has(e.pointerId) && guard.dragged) {
+        const modified = e.ctrlKey || e.metaKey || e.shiftKey;
+        if (layout ? e.pointerType === "touch" || (modified ? e.buttons === 2 : e.buttons === 1)
+                   : e.buttons === 2 || modified)
+          panned.current = true;
+      }
+      if (e.pointerType === "touch") {
+        touches?.move(e.pointerId, e.clientX, e.clientY);
+        return;
+      }
       updateHover(e.clientX, e.clientY, true);
       point = { x: e.clientX, y: e.clientY };
       if (guard.dragged || !guard.inside) refresh();
@@ -268,6 +310,10 @@ export function InteractionControls({
         e.clientY < bounds.bottom;
       const id = pressed.get(e.pointerId) ?? null;
       pressed.delete(e.pointerId);
+      if (touches && e.pointerType === "touch" && guard.origins.has(e.pointerId)) {
+        applyTouch.current?.();
+        touches.up(e.pointerId);
+      }
       guard.up(e.pointerId);
       if (tap && press.current) {
         showHover(null);
@@ -288,6 +334,7 @@ export function InteractionControls({
     let gestureScale: number | null = null;
     const cancel = () => {
       gestureScale = null;
+      touches?.clear();
       guard.dragged = true;
       guard.origins.clear();
       pressed.clear();
@@ -394,7 +441,7 @@ export function InteractionControls({
       );
     };
     // Desktop WebKit exposes a cumulative gesture scale instead of Ctrl+wheel.
-    // Touchscreen pinch remains owned by OrbitControls' two-pointer handler.
+    // Touchscreen gestures use pointer events instead.
     const gesture = (e: Event) => {
       if (e.type === "gesturestart") {
         if (
@@ -453,6 +500,7 @@ export function InteractionControls({
       showHover(null);
       syncPreview.current = () => {};
       clearPreview.current = null;
+      applyTouch.current = null;
       recheckHover.current = () => {};
       canvas.style.cursor = "";
       gestures.delete(canvas);
@@ -481,6 +529,7 @@ export function InteractionControls({
     exploreRegion,
   ]);
   useFrame(({ camera, scene, controls, clock, gl }, dt) => {
+    applyTouch.current?.();
     syncPreview.current();
     const target =
       (controls as unknown as { target?: Vector3 })?.target ?? new Vector3();
