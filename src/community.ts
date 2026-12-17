@@ -76,6 +76,12 @@ export interface CommunitySession {
 export interface CommunityGateway {
   readonly scope: "local" | "shared";
   list(): Promise<CommunityPost[]>;
+  board?(open: boolean, reader: string, older?: boolean): Promise<{
+    posts: CommunityPost[];
+    seen: number;
+    unread: number;
+    more: boolean;
+  }>;
   connect(localProfileId?: string): Promise<CommunitySession>;
   readThrough(reader: string): Promise<number>;
   markRead(reader: string, sequence: number): Promise<void>;

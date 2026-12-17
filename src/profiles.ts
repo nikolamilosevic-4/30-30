@@ -19,6 +19,7 @@ import {
 import { fileStore, type FileStore, type ResearchFile } from "./research-files";
 import { synchronizeRegions } from "./regions";
 import { request, transaction } from "./storage";
+import { localProfileName } from "./local-rules";
 import { GROUP_PLAYER_LIMIT } from "./shared-platform";
 import {
   LocalCommunity,
@@ -53,7 +54,7 @@ export const profileDetailsSchema = z.object({
         .refine((id) => WORLD_IDS.includes(id), "Choose an existing course."),
     )
     .min(1, "Select at least one course.")
-    .max(5)
+    .max(WORLD_IDS.length)
     .refine((ids) => new Set(ids).size === ids.length),
 });
 export type ProfileDetails = z.infer<typeof profileDetailsSchema>;
@@ -315,13 +316,13 @@ export class ProfileRepository {
     const p: Profile = {
       ...freshProfile(
         {
-          firstName: "Dzoni",
+          firstName: localProfileName,
           lastName: "",
           avatarId: "gym",
-          subjectIds: [...WORLD_IDS],
+          subjectIds: WORLD_IDS.slice(0, 5),
         },
         shared,
-        "dzoni",
+        localProfileName.toLowerCase(),
       ),
       ...personalState(old),
       savedAt: old.savedAt,
@@ -643,6 +644,9 @@ export class ProfileRepository {
             previous = current.find((p) => p.id === id);
           const p = {
             ...imported,
+            progress: previous?.progress.study
+              ? { ...imported.progress, study: { ...previous.progress.study, ...imported.progress.study } }
+              : imported.progress,
             id,
             revision: (previous?.revision ?? 0) + 1,
             savedAt: new Date().toISOString(),
@@ -670,7 +674,7 @@ export class ProfileSession {
     public repository: Pick<
       ProfileRepository,
       "save" | "setOnboarding" | "files" | "load"
-    >,
+    > & { queueDraft?: (data: SaveData, navigation: ProfileNavigation) => () => void },
     public profile: Profile,
     public shared: SharedContent,
   ) {}
@@ -717,15 +721,21 @@ export class ProfileSession {
     };
   }
   save(data: SaveData, navigation: ProfileNavigation): Promise<string> {
+    const start = this.repository.queueDraft?.(data, navigation);
     const op = this.tail
       .catch(() => {})
       .then(async () => {
+        start?.();
         const saved = await this.repository.save(
           this.profile,
           this.shared,
           data,
           navigation,
         );
+        // Never rebase an edit queued during a remote pull onto an unseen revision.
+        // Leave the original revision in place so the server can reject stale writes.
+        if ("pulled" in saved && saved.pulled && this.tail !== op)
+          return this.profile.savedAt;
         this.profile = saved.profile;
         this.shared = saved.shared;
         return this.profile.savedAt;

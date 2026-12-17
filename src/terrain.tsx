@@ -7,8 +7,19 @@ import {
 } from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { ArchitectureModel } from "./architecture";
+import { DecisionGarden } from "./decision-gardens";
+import { CodeDistrict, SimulationSurface } from "./simulation";
+import { DistrictSurface } from "./world-atmosphere";
+import { AlpineRidge, Antiquities } from "./hillside-scenery";
+import { Scenery } from "./scenery-geometry";
 import { noPick } from "./interaction";
 import { artFor, StoneMaterial } from "./art-direction";
+import { InscribedTrail, LanguageMonument, LanguageScenery } from "./language-art";
+import { habitatFor } from "./kingdom-habitats";
+import { KingdomTerrain } from "./kingdom-terrain";
+import { DataPath, TechnologyFacility, TechnologyPlatform } from "./technology";
+import { campusArtOrder, campusDistrict } from "./campus-design";
+import { MedicalCampusBuilding } from "./medical-campus";
 import {
   RockFoundation,
   Forest,
@@ -20,6 +31,8 @@ import {
 } from "./landscape";
 import {
   noise,
+  levelCourts,
+  terrainHeight,
   shorelineRadius,
   type Point3,
   type RegionTerrain,
@@ -56,32 +69,10 @@ export function Block({
     </mesh>
   );
 }
-export function Pillar({
-  position = [0, 0, 0],
-  radius = 1,
-  height = 1,
-  color = "#b9c9b8",
-  sides = 16,
-}: {
-  position?: Point3;
-  radius?: number;
-  height?: number;
-  color?: string;
-  sides?: number;
-}) {
-  return (
-    <mesh position={position} castShadow receiveShadow>
-      <cylinderGeometry args={[radius, radius * 1.04, height, sides]} />
-      <StoneMaterial color={color} />
-    </mesh>
-  );
-}
-
 function blocksSightline(
   region: RegionTerrain,
   x: number,
   z: number,
-  large = false,
 ) {
   return region.checkpoints.some((cp) => {
     const dx = x - cp.position[0],
@@ -89,8 +80,8 @@ function blocksSightline(
     const along = dx * 0.579 + dz * 0.815,
       across = Math.abs(dx * 0.815 - dz * 0.579);
     return (
-      Math.hypot(dx, dz - 2.8) < (large ? 27 : 16) ||
-      (along > 0 && along < (large ? 50 : 25) && across < (large ? 11 : 6))
+      Math.hypot(dx, dz - 2.8) < 16 ||
+      (along > 0 && along < 25 && across < 6)
     );
   });
 }
@@ -99,6 +90,7 @@ export const Terrain = memo(function Terrain({
   region,
   paths,
   low,
+  reduced,
   order,
 }: {
   region: RegionTerrain;
@@ -112,31 +104,34 @@ export const Terrain = memo(function Terrain({
     () => sculptTerrain(region, field, order, low),
     [region, field, order, low],
   );
-  const landmark = useMemo(
-    () =>
-      Array.from({ length: 48 }, (_, i): Point3 => {
-        const a = Math.PI * 1.15 + (i * Math.PI) / 24,
-          x = region.center[0] + Math.cos(a) * region.radius * 0.64,
-          z = region.center[2] + Math.sin(a) * region.radius * 0.64;
-        const heights = [
-          [-11, -8],
-          [11, -8],
-          [-11, 8],
-          [11, 8],
-          [0, 0],
-        ].map(([dx, dz]) => surfaceHeight(geometry, region, x + dx, z + dz));
-        return [x, Math.max(...heights) + 0.4, z];
-      }).find(
-        (p) =>
-          !blocksSightline(region, p[0], p[2], true) &&
-          field.clearance(p[0], p[2]) > 21 &&
-          p[1] - surfaceHeight(geometry, region, p[0], p[2]) < 6,
-      ),
-    [region, field, geometry],
-  );
+  const kingdom = !!habitatFor(region);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  if (order === 7) {
+    return (
+      <group name={`terrain:${region.id}`} userData={{ lectureRegionId: region.id }}>
+        <TechnologyPlatform region={region} field={field} geometry={geometry} low={low} />
+      </group>
+    );
+  }
+  if (kingdom) {
+    return (
+      <group name={`terrain:${region.id}`} userData={{ lectureRegionId: region.id }}>
+        <KingdomTerrain region={region} field={field} geometry={geometry} low={low} reduced={reduced} />
+      </group>
+    );
+  }
+  return <StandardTerrain region={region} field={field} geometry={geometry} low={low} order={order} reduced={reduced}/>;
+});
+
+function StandardTerrain({ region, field, geometry, low, order, reduced }: {
+  region: RegionTerrain; field: ReturnType<typeof landscapeField>;
+  geometry: BufferGeometry; low: boolean; order: number; reduced: boolean;
+}) {
+  const campus = order === campusArtOrder;
+  const district = campusDistrict(region.territoryIndex);
   const spots = useMemo(() => {
     const points: Point3[] = [],
-      count = order === 5 ? (low ? 12 : 24) : low ? 30 : 74;
+      count = campus ? (low ? 14 : 32) : order === 5 ? 0 : low ? 30 : 74;
     for (let i = 0; i < count * 14 && points.length < count; i++) {
       const a = noise(region.seed + i * 3) * Math.PI * 2,
         r = Math.sqrt(noise(region.seed + i * 3 + 1)) * region.radius * 0.89;
@@ -145,17 +140,16 @@ export const Terrain = memo(function Terrain({
       if (
         r > shorelineRadius(region, a) * 0.88 ||
         field.clearance(x, z) < 10.5 ||
-        blocksSightline(region, x, z) ||
-        (landmark && Math.hypot(x - landmark[0], z - landmark[2]) < 22)
+        blocksSightline(region, x, z)
       )
         continue;
       points.push([x, surfaceHeight(geometry, region, x, z) - 0.12, z]);
     }
     return points;
-  }, [region, field, landmark, low, order, geometry]);
+  }, [region, field, low, order, geometry, campus]);
   const meadow = useMemo(
     () =>
-      spots
+      (order === 1 || order === 2 || (order === 4 && region.center[1]>310) ? [] : spots)
         .flatMap((p, i) =>
           Array.from({ length: low ? 2 : 5 }, (_, j): Point3 => {
             const a = i + j * 2.4,
@@ -174,49 +168,43 @@ export const Terrain = memo(function Terrain({
               ) *
                 0.94,
         ),
-    [spots, field, low, geometry, region],
+    [spots, field, low, geometry, region, order],
   );
-  useEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <group
       name={`terrain:${region.id}`}
       userData={{ lectureRegionId: region.id }}
     >
       <mesh geometry={geometry} receiveShadow castShadow>
-        <StoneMaterial vertexColors bumpScale={0.38} side={2} />
+        {order === 1 ? <SimulationSurface /> :
+          order === 2 || order === 5 ? <DistrictSurface organic={order === 2} /> : order === 9
+          ? <meshStandardMaterial vertexColors roughness={.95} side={2} />
+          : <StoneMaterial vertexColors bumpScale={0.38} side={2} />}
       </mesh>
-      <Forest
-        spots={spots}
-        seed={region.seed}
-        order={order}
-        pine={order === 2 || order === 4}
-      />
-      <Meadow spots={meadow} />
-      {landmark && (
-        <Pillar
-          position={[landmark[0], landmark[1] - 5.1, landmark[2] - 2]}
-          height={10}
-          radius={14}
-          color={artFor(order).stone}
-          sides={48}
-        />
-      )}
-      {landmark && (
-        <ArchitectureModel
-          order={order}
-          variant={region.index}
-          position={landmark}
-          landmark
-          scale={1.35}
-          rotation={-0.18}
-        />
-      )}
-      <ShoreFoam region={region} />
+      {order === 1 && <CodeDistrict {...{region,spots,low,reduced}} />}
+      {order === 3 && <Antiquities {...{region,spots,field,low}} />}
+      {order === 4 && <AlpineRidge {...{region,spots,field,low}} />}
+      {order === 5 && <DecisionGarden {...{region,field,geometry}} />}
+      {(order > 5 || (order === 4 && region.center[1] < 355)) &&
+        <Forest spots={spots} seed={region.seed} order={order} pine={order === 4} />}
+      {!!meadow.length && <Meadow spots={meadow} />}
+      {campus && spots.slice(0, low ? 3 : 7).map((position, index) => (
+        <group key={index} position={position} rotation={[0, (index + region.seed) * .6, 0]}>
+          <Block position={[0, .35, 0]} size={[4.2, .8, 1.65]} color={district.facade} />
+          <mesh position={[0, .94, 0]} castShadow receiveShadow>
+            <sphereGeometry args={[1.15, 10, 7]} />
+            <meshStandardMaterial color={district.foliage} roughness={.95} />
+          </mesh>
+          <Block position={[0, .62, 1.12]} size={[3.8, .15, .55]} color="#ab8967" />
+        </group>
+      ))}
+      {order === 9 && <LanguageScenery region={region} field={field} geometry={geometry} low={low} />}
+      {(order === 3 || order > 5) && <ShoreFoam region={region} />}
     </group>
   );
-});
+}
 
-export function pathGeometry(points: Point3[], width: number) {
+export function pathGeometry(points: Point3[], width: number, inset = 0.42, slope?: RegionTerrain) {
   const p: number[] = [],
     uv: number[] = [],
     indices: number[] = [];
@@ -229,11 +217,11 @@ export function pathGeometry(points: Point3[], width: number) {
       d = Math.hypot(dx, dz) || 1;
     if (i) length += Math.hypot(v[0] - before[0], v[2] - before[2]);
     for (const sign of [-1, 1]) {
-      p.push(
-        v[0] + (dz / d) * width * sign,
-        v[1] - 0.42,
-        v[2] - (dx / d) * width * sign,
-      );
+      const x=v[0] + (dz / d) * width * sign, z=v[2] - (dx / d) * width * sign;
+      // Bank the uphill edge at switchbacks so the hillside cannot poke
+      // through the ribbon as it leaves a level entrance court.
+      const shoulder=slope ? levelCourts(slope,x,z,terrainHeight(slope,x,z))+.3 : -Infinity;
+      p.push(x,Math.max(v[1]-inset,shoulder),z);
       uv.push(sign < 0 ? 0 : 1, length / 5);
     }
     if (i) {
@@ -249,15 +237,36 @@ export function pathGeometry(points: Point3[], width: number) {
   return g;
 }
 
-function trailMasonry(path: WorldPath) {
+// Keep the full deck and walkable line, but start the rails and suspension
+// towers at the edge of the reading plaza, clear of the entrance.
+function firstRailing(path: WorldPath) {
+  if (!path.hubDeparture) return 0;
+  const [x, , z] = path.points[0];
+  const edge = path.points.findIndex(
+    (p) => Math.hypot(p[0] - x, p[2] - z) >= 12,
+  );
+  return edge < 0 ? path.points.length : edge;
+}
+
+function trailMasonry(path: WorldPath, order: number) {
+  const alpine = order === 4;
   const parts: BufferGeometry[] = [],
     bridge = path.kind === "bridge",
-    width = bridge ? 4.4 : 2.25;
+    width = bridge ? 4.4 : 2.25,
+    startRails = firstRailing(path);
   let sincePost = 100,
     sincePier = 100;
-  const addBox = (position: Point3, size: Point3, rotation: number) =>
+  const addBox = (
+    position: Point3,
+    size: Point3,
+    rotation: number,
+    slope = 0,
+  ) =>
     parts.push(
-      new BoxGeometry(...size).rotateY(rotation).translate(...position),
+      new BoxGeometry(...size)
+        .rotateX(slope)
+        .rotateY(rotation)
+        .translate(...position),
     );
   path.points.forEach((p, i) => {
     if (!i) return;
@@ -266,29 +275,43 @@ function trailMasonry(path: WorldPath) {
       dz = p[2] - q[2],
       len = Math.hypot(dx, dz),
       a = Math.atan2(dx, dz);
+    const slope = order <= 5 ? -Math.atan2(p[1] - q[1], len) : 0;
+    const segment = order <= 5 ? Math.hypot(len, p[1] - q[1]) : len;
     const x = (p[0] + q[0]) / 2,
       y = (p[1] + q[1]) / 2,
       z = (p[2] + q[2]) / 2;
     sincePost += len;
     sincePier += len;
-    for (const side of [-1, 1]) {
-      const xx = x + Math.cos(a) * width * side,
-        zz = z - Math.sin(a) * width * side;
-      addBox(
-        [xx, y + (bridge ? 0.8 : -0.3), zz],
-        [bridge ? 0.4 : 0.36, bridge ? 0.32 : 0.24, len + 0.15],
-        a,
-      );
-      if (bridge && sincePost > 3.8) {
-        addBox([xx, y + 0.15, zz], [0.42, 1.55, 0.42], a);
-        addBox([xx, y + 1.02, zz], [0.64, 0.18, 0.64], a);
+    if (i > startRails)
+      for (const side of [-1, 1]) {
+        const xx = x + Math.cos(a) * width * side,
+          zz = z - Math.sin(a) * width * side;
+        addBox(
+          [xx, y + (bridge ? 0.8 : -0.3), zz],
+          [bridge ? 0.4 : 0.36, bridge ? 0.32 : 0.24, segment + 0.15],
+          a,
+          slope,
+        );
+        if (bridge && sincePost > 3.8) {
+          addBox([xx, y + 0.15, zz], [0.42, 1.55, 0.42], a);
+          addBox([xx, y + 1.02, zz], [0.64, 0.18, 0.64], a);
+        }
       }
+    if (path.hubApproach) {
+      // Retaining stone under the rising road as it leaves the shoreline.
+      addBox([x, y - 6.47, z], [4.42, 12, segment + 0.11], a);
     }
     if (bridge) {
-      addBox([x, y - 0.8, z], [9, 0.8, len + 0.12], a);
+      addBox(
+        [x, y - (order <= 5 ? 0.84 : 0.8), z],
+        [9, 0.8, segment + 0.12],
+        a,
+        slope,
+      );
       if (sincePier > 15) {
         const height = Math.max(2, y + 3);
-        addBox([x, y - height / 2 - 0.8, z], [3.2, height, 2.2], a);
+        if (!alpine)
+          addBox([x, y - height / 2 - 0.8, z], [3.2, height, 2.2], a);
         // Carved corbels beneath the deck read as structural masonry, not floating rails.
         addBox([x, y - 1.4, z], [5.5, 0.7, 3.5], a);
         sincePier = 0;
@@ -328,20 +351,79 @@ function trailMasonry(path: WorldPath) {
   return g;
 }
 
+function Suspension({ path }: { path: WorldPath }) {
+  const geometry = useMemo(() => {
+    const b = new Scenery();
+    const points = path.points.slice(firstRailing(path));
+    if (points.length < 2) return new BufferGeometry();
+    const length = points.reduce(
+      (d, p, i) =>
+        i
+          ? d + Math.hypot(p[0] - points[i - 1][0], p[2] - points[i - 1][2])
+          : 0,
+      0,
+    );
+    const spans = Math.max(1, Math.round(length / 97));
+    for (const sign of [-1, 1]) {
+      const cable: Point3[] = [];
+      let nextHanger = 0;
+      points.forEach(([x, y, z], i) => {
+        const prev = points[Math.max(0, i - 1)],
+          next = points[Math.min(i + 1, points.length - 1)];
+        const a = Math.atan2(next[0] - prev[0], next[2] - prev[2]);
+        const px = x + Math.cos(a) * sign * 4.44,
+          pz = z - Math.sin(a) * sign * 4.44;
+        const t = (i / (points.length - 1)) * spans;
+        const h =
+          1.6 + Math.min(10, length * 0.095) * Math.cos(t * Math.PI) ** 2;
+        cable.push([px, y + h, pz]);
+        const tower =
+          Math.abs(t - Math.round(t)) <= (0.5 * spans) / (points.length - 1);
+        if (i >= nextHanger || tower) {
+          const w = tower ? 0.64 : 0.105;
+          b.box(
+            tower ? "#8b4123" : "#533524",
+            [px, y + h / 2 - 0.2, pz],
+            [w, h + 1.55, w],
+            a,
+          );
+          if (tower)
+            b.box("#ce995f", [px, y + h + 0.46, pz], [0.95, 0.36, 0.95], a);
+          nextHanger = i + 4;
+        }
+      });
+      b.strand(cable, 0.18, 0.18, "#563730");
+    }
+    return b.finish();
+  }, [path]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return (
+    <mesh geometry={geometry} name="alpine:suspension" castShadow>
+      <meshStandardMaterial vertexColors />
+    </mesh>
+  );
+}
+
 export const Trail = memo(function Trail({
   path,
+  slope,
   order = 1,
+  reduced = false,
 }: {
   path: WorldPath;
+  slope?: RegionTerrain;
   order?: number;
+  reduced?: boolean;
   color?: string;
   complete?: boolean;
 }) {
+  const campus = order === campusArtOrder;
+  const raisedTrail = (order <= 5 || order === 9 || campus) && path.kind !== "bridge";
   const surface = useMemo(
-    () => pathGeometry(path.points, path.kind === "bridge" ? 4.4 : 2.25),
-    [path],
+    () => pathGeometry(path.points, path.kind === "bridge" ? 4.4 : campus ? 2.55 : 2.25, raisedTrail ? 0.13 : 0.42, slope),
+    [path, raisedTrail, campus, slope],
   );
-  const masonry = useMemo(() => trailMasonry(path), [path]);
+  const masonry = useMemo(() => trailMasonry(path, order), [path,order]);
   useEffect(
     () => () => {
       surface.dispose();
@@ -352,17 +434,26 @@ export const Trail = memo(function Trail({
   return (
     <group name={`path:${path.id}`}>
       <mesh geometry={surface} receiveShadow>
-        <StoneMaterial
-          color={order === 5 ? "#dcc49d" : "#c3b9a2"}
+        {order === 1 ? <SimulationSurface trail /> :
+          order === 2 ? <meshStandardMaterial color="#ffc6ae" emissive="#a73b37" emissiveIntensity={.42} side={2} /> :
+          order === 7 ? <meshStandardMaterial color="#516884" metalness={.53} roughness={.45} side={2} /> : <StoneMaterial
+          color={campus ? (path.kind === "bridge" ? "#a5bbb8" : "#e6dac7") : order === 9 ? (path.kind === "bridge" ? "#b89065" : "#eccb99") : order === 6 ? (path.kind === "bridge" ? "#b49360" : "#c9ab7a") : order === 5 ? "#efb552" : order === 4 ? "#bd8059" : "#e4c28e"}
           bumpScale={0.32}
           side={2}
-        />
+        />}
       </mesh>
       {masonry && (
-        <mesh geometry={masonry} castShadow receiveShadow>
-          <StoneMaterial color={artFor(order).stone} />
+        <mesh geometry={masonry} position-y={raisedTrail ? .29 : 0} castShadow receiveShadow>
+          {order === 1 ? <meshStandardMaterial color="#0a462d" emissive="#039c54" emissiveIntensity={.33} /> :
+            order === 2 ? <meshStandardMaterial color="#b9405c" /> :
+            order === 4 ? <StoneMaterial color="#784c38" /> : order === 7
+            ? <meshStandardMaterial color="#8597a8" metalness={.57} roughness={.47} />
+            : <StoneMaterial color={campus ? "#7e9e9d" : order === 6 && path.kind === "bridge" ? "#8f7353" : artFor(order).stone} />}
         </mesh>
       )}
+      {order === 4 && path.kind === "bridge" && <Suspension path={path}/>}
+      {order === 7 && <DataPath surface={surface} path={path} reduced={reduced} />}
+      {order === 9 && <InscribedTrail path={path} />}
     </group>
   );
 });
@@ -397,27 +488,75 @@ function gateGeometry() {
 export function Monument({
   position,
   accent,
-  onClick,
   order = 1,
+  topicId,
 }: {
   position: Point3;
   accent: string;
-  onClick: () => void;
   order?: number;
+  topicId?: string;
 }) {
   const geometry = useMemo(gateGeometry, []),
     art = artFor(order);
   useEffect(() => () => geometry.dispose(), [geometry]);
+  if (order === campusArtOrder) {
+    return (
+      <group position={position} name="final-exam-monument">
+        <RockFoundation height={position[1]} radius={24} order={order} />
+        <MedicalCampusBuilding program="exam" district={2} position={[0, 0, -6.5]} scale={3.55} />
+      </group>
+    );
+  }
+  if (order === 9) {
+    return (
+      <group position={position} name="final-exam-monument">
+        <RockFoundation height={position[1]} radius={24} order={order} />
+        <LanguageMonument accent={accent} />
+      </group>
+    );
+  }
+  if (order === 7) {
+    return (
+      <group position={position} name="final-exam-monument">
+        <mesh position={[0,-2.05,0]} receiveShadow>
+          <cylinderGeometry args={[23,19,4,20]} />
+          <meshStandardMaterial color="#3e546c" metalness={.5} roughness={.43} />
+        </mesh>
+        <TechnologyFacility kind="exam" position={[0,0,-9]} scale={3.5} cool />
+        <TechnologyFacility kind="relay" position={[-14,0,-3]} scale={1.6} />
+        <TechnologyFacility kind="scope" position={[14,0,-3]} scale={1.6} cool />
+      </group>
+    );
+  }
   return (
     <group
       position={position}
       name="final-exam-monument"
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick();
-      }}
+      userData={topicId ? { checkpointId: topicId } : undefined}
     >
       <RockFoundation height={position[1]} radius={21} order={order} />
+      {order===4 && <>
+        <mesh position={[0,15.88,-2]} castShadow>
+          <boxGeometry args={[19,.8,5.6]} />
+          <meshStandardMaterial color="#f0f8ff" />
+        </mesh>
+        <mesh position={[0,22,-2]} castShadow>
+          <cylinderGeometry args={[.15,.22,13,10]} />
+          <meshStandardMaterial color="#a87634" />
+        </mesh>
+        <mesh position={[3.15,26.8,-2]} castShadow>
+          <boxGeometry args={[6.3,3.35,.15]} />
+          <meshStandardMaterial color="#c33216" />
+        </mesh>
+        <mesh position={[0,28.65,-2]}>
+          <sphereGeometry args={[.5,12,8]} />
+          <meshStandardMaterial color="#ffd780" emissive="#ffc256" emissiveIntensity={2} />
+        </mesh>
+      </>}
+      {order === 1 && <mesh position={[0,8.5,1.2]}>
+        <torusGeometry args={[5.16,.22,10,64]} />
+        <meshStandardMaterial color="#5affad" emissive="#10f083" emissiveIntensity={1.4}/>
+      </mesh>}
       <mesh geometry={geometry} castShadow receiveShadow>
         <StoneMaterial color={art.stone} />
       </mesh>

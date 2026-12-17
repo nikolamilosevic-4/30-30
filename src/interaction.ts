@@ -78,6 +78,58 @@ export function visibleSurface(hit: Intersection) {
 export function firstVisibleSurface(ray: Raycaster, objects: Object3D[]) {
   return ray.intersectObjects(objects, true).find(visibleSurface);
 }
+export function destinationId(object: Object3D | undefined): string | null {
+  for (let owner = object; owner; owner = owner.parent ?? undefined) {
+    const id = owner.userData.checkpointId ?? owner.userData.researchOutpostId;
+    if (typeof id === "string") return id;
+    if (owner.name === "final-exam-monument") return "$exam";
+  }
+  return null;
+}
+
+export type DestinationHover = { id: string; x: number; y: number };
+// A corridor from the last visible surface hit to the facing edge of its
+// window. Only passive hover uses this geometry. Presses still raycast.
+export function towardWindow(
+  origin: { x: number; y: number },
+  x: number,
+  y: number,
+  box: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
+) {
+  function between(
+    a: number,
+    b: number,
+    start: number,
+    end: number,
+    min: number,
+    max: number,
+    from: number,
+  ) {
+    if (start === end) return false;
+    const t = (a - start) / (end - start);
+    if (t < 0 || t > 1) return false;
+    return b >= from + (min - from) * t - 9 && b <= from + (max - from) * t + 9;
+  }
+  if (origin.y > box.bottom || origin.y < box.top)
+    return between(
+      y,
+      x,
+      origin.y,
+      origin.y > box.bottom ? box.bottom : box.top,
+      box.left,
+      box.right,
+      origin.x,
+    );
+  return between(
+    x,
+    y,
+    origin.x,
+    origin.x > box.right ? box.right : box.left,
+    box.top,
+    box.bottom,
+    origin.y,
+  );
+}
 export function canvasPointer(
   x: number,
   y: number,
@@ -88,6 +140,45 @@ export function canvasPointer(
     (-(y - rect.top) / rect.height) * 2 + 1,
   );
 }
+export const WHEEL_RATE = 0.0016;
+// Gain on logarithmic camera distance, independent of OrbitControls' mouse
+// and touchscreen settings. A pinch is a scale ratio, not a scroll notch.
+export const TOUCHPAD_ZOOM = { scroll: 6.25, pinch: 6.25, menu: 1.75 } as const;
+
+export function pinchPixels(scaleRatio: number) {
+  return scaleRatio > 0 && Number.isFinite(scaleRatio)
+    ? (-Math.log(scaleRatio) * TOUCHPAD_ZOOM.pinch) / WHEEL_RATE
+    : 0;
+}
+
+type WheelInput = Pick<
+  WheelEvent,
+  "deltaMode" | "deltaY" | "ctrlKey" | "timeStamp"
+> & {
+  wheelDeltaY?: number;
+};
+
+// WheelEvent has no device identifier. Leave line/page events and conventional
+// mouse detents alone. Follow larger samples in a continuous precision scroll
+// only briefly, so switching to the wheel doesn't inherit touchpad sensitivity.
+export class TouchpadInput {
+  private lastScroll = -Infinity;
+
+  pixels(e: WheelInput): number | null {
+    const dy = Math.abs(e.deltaY);
+    const detent = dy >= 100 || (e.wheelDeltaY && e.wheelDeltaY % 120 === 0);
+    if (e.deltaMode !== 0 || detent) {
+      this.lastScroll = -Infinity;
+      return null;
+    }
+    // Chromium and Firefox send desktop pinch as Ctrl + pixel wheel.
+    if (e.ctrlKey) return (e.deltaY * TOUCHPAD_ZOOM.pinch) / (100 * WHEEL_RATE);
+    if (dy > 48 && e.timeStamp - this.lastScroll > 90) return null;
+    this.lastScroll = e.timeStamp;
+    return e.deltaY * TOUCHPAD_ZOOM.scroll;
+  }
+}
+
 export function wheelDistance(
   current: number,
   delta: number,
@@ -101,7 +192,7 @@ export function wheelDistance(
     min,
     Math.min(
       max,
-      current * Math.exp(Math.max(-1000, Math.min(1000, pixels)) * 0.0016),
+      current * Math.exp(Math.max(-1000, Math.min(1000, pixels)) * WHEEL_RATE),
     ),
   );
 }
@@ -113,7 +204,10 @@ export class PointerGesture {
   inside = false;
   eventType = "";
   down(id: number, x: number, y: number, button = 0) {
-    if (!this.origins.size) this.dragged = button !== 0;
+    if (!this.origins.size) {
+      this.dragged = button !== 0;
+      this.until = 0;
+    }
     this.origins.set(id, [x, y]);
     if (this.origins.size > 1) this.dragged = true;
   }
@@ -169,19 +263,6 @@ export const preciseEvents: typeof events = (store) => {
               .slice(0, 1)
           : [];
       }
-      let owner: Object3D | null = accepted[0]?.object ?? null;
-      while (
-        owner &&
-        !owner.userData.checkpointId &&
-        !owner.userData.researchOutpostId
-      )
-        owner = owner.parent;
-      const root = state.gl.domElement.closest<HTMLElement>(".three-world");
-      if (root)
-        root.dataset.hoveredDestination =
-          owner?.userData.checkpointId ??
-          owner?.userData.researchOutpostId ??
-          "";
       return accepted;
     },
   };

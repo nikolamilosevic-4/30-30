@@ -3,6 +3,7 @@
   color: #d5c7ee;
   font-size: 11px;
 }
+.research-progress > div:first-child > span { color: var(--text); }
 .research-progress > div:first-child {
   display: flex;
   justify-content: space-between;
@@ -16,7 +17,7 @@
 .overall-progress > small {
   display: block;
   font-size: 9px;
-  color: #a6babb;
+  color: var(--text);
   margin-top: 6px;
   line-height: 1.5;
 }
@@ -24,7 +25,7 @@
   max-width: 330px;
   margin-top: 24px;
   padding: 18px;
-  background: #102633b8;
+  background: #3A536Fef;
   border-left: 1px solid #d5c7ee60;
   border-radius: 0 12px 12px 0;
   font-size: 12px;
@@ -50,7 +51,7 @@
   padding: 8px 11px;
   text-align: left;
   border: 1px solid #cbbbf080;
-  background: linear-gradient(125deg, #142838f2, #264454e8);
+  background: linear-gradient(125deg, #3A536Ffc, #415B76f9);
   color: #e8e1ce;
   border-radius: 6px;
   box-shadow: 0 8px 25px #08192370;
@@ -97,7 +98,7 @@
   overflow: auto;
   border-right: 1px solid #b9c9d323;
   padding: 23px;
-  background: #0e202d70;
+  background: var(--slate-secondary);
   scrollbar-width: thin;
 }
 .archive-intro h3 {
@@ -107,10 +108,11 @@
   line-height: 1.25;
   margin: 10px 0;
 }
+.archive-search > svg { color: #eef2f5; }
 .archive-intro p {
   font-size: 10px;
   line-height: 1.6;
-  color: #a2b6bf;
+  color: var(--text);
 }
 .archive-intro .button {
   font-size: 10px;
@@ -138,7 +140,7 @@
   display: flex;
   flex-direction: column;
   gap: 7px;
-  color: #b8cad0;
+  color: var(--text);
   font-size: 11px;
   line-height: 1.5;
   min-width: 0;
@@ -147,12 +149,6 @@
   font-size: 10px;
   width: 100%;
   padding: 8px;
-}
-.archive-result-count {
-  font-size: 10px;
-  letter-spacing: 1px;
-  color: #aebfc7;
-  padding: 18px 0 10px;
 }
 .archive-result {
   text-align: left;
@@ -165,7 +161,7 @@
   flex-direction: column;
   gap: 8px;
   border-left: 2px solid transparent;
-  color: #dce7e7;
+  color: var(--text);
   cursor: pointer;
 }
 .archive-result:hover,
@@ -181,26 +177,8 @@
 }
 .archive-result small {
   font-size: 9px;
-  color: #93acb7;
+  color: var(--text);
   line-height: 1.5;
-}
-.review-status {
-  font-size: 9px;
-  text-transform: uppercase;
-  letter-spacing: 0.7px;
-  color: #aab8c5;
-}
-.review-status.reviewed_context {
-  color: #d9c2ff;
-}
-.review-status.reviewed_paper {
-  color: #98ddc4;
-}
-.review-status.in_progress {
-  color: #e4c28d;
-}
-.review-status.needs_identification {
-  color: #e4ae99;
 }
 .archive-empty {
   display: flex;
@@ -209,14 +187,14 @@
   align-items: flex-start;
   padding: clamp(25px, 5vw, 70px);
   gap: 20px;
-  color: #c7bcdf;
+  color: var(--text);
 }
 .archive-empty h3 {
   font-family: Georgia, serif;
   font-size: 35px;
   font-weight: 400;
   line-height: 1.2;
-  color: #e3e9e4;
+  color: var(--text);
   margin: 0;
 }
 .archive-empty p {
@@ -239,7 +217,7 @@
   display: block;
   font-size: 8px;
   line-height: 1.7;
-  color: #b7a3d1;
+  color: var(--text);
 }
 .citation-title {
   font-family: Georgia, serif;
@@ -247,13 +225,13 @@
   font-weight: 400;
   line-height: 1.3;
   margin: 16px 0;
-  color: #e6eadf;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 .original-citation {
   font-size: 11px;
   line-height: 1.7;
-  color: #a7bac3;
+  color: var(--text);
 }
 .research-tags,
 .research-links {
@@ -264,7 +242,7 @@
 }
 .research-tags > span {
   font-size: 9px;
-  color: #aebfc4;
+  color: var(--text);
   border: 1px solid #bcc7d52b;
   padding: 5px 8px;
   border-radius: 3px;
@@ -273,7 +251,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: #d8c8ed;
+  color: var(--text);
   text-decoration: none;
   padding: 7px 10px;
   border-bottom: 1px solid #d4c2ef55;
@@ -290,7 +268,7 @@
 .publication-trigger {
   gap: 8px;
   font-size: 11px;
-  color: #d8c8ed;
+  color: var(--text);
   border-color: #d4c2ef55;
 }
 .publication-menu {
@@ -301,11 +279,13 @@
   width: 260px;
   max-width: calc(100vw - 90px);
   padding: 6px;
-  background: #172936;
+  background: var(--slate-blue);
   border: 1px solid #bca3d66b;
   border-radius: 8px;
   box-shadow: 0 12px 35px #06141caa;
 }
+.research-links .saved-article > svg,
+.research-links .publication-trigger > svg { color: #d8c8ed; }
 .publication-menu button {
   display: flex;
   align-items: center;
@@ -316,7 +296,7 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #dce7e7;
+  color: var(--text);
   font: inherit;
   font-size: 12px;
   text-align: left;
@@ -337,7 +317,7 @@
 .publication-menu small {
   display: block;
   font-size: 9px;
-  color: #9eb4be;
+  color: var(--text);
   margin-top: 4px;
   overflow-wrap: anywhere;
 }
@@ -406,13 +386,13 @@
   width: 100%;
   resize: vertical;
   min-height: 75px;
-  background: #0b1c2970;
+  background: var(--slate-secondary);
   border: 1px solid #adc1d327;
   font-size: 12px;
   line-height: 1.7;
   padding: 12px;
   border-radius: 5px;
-  color: #dce7e7;
+  color: var(--text);
 }
 .research-details {
   border-top: 1px solid #aebfc42b;
@@ -422,12 +402,12 @@
 }
 .research-details > summary {
   cursor: pointer;
-  color: #d9e3dd;
+  color: var(--text);
   font-size: 13px;
 }
 .research-details > summary span {
   float: right;
-  color: #ae96d0;
+  color: var(--text);
 }
 .source-record {
   padding: 20px 0;
@@ -437,7 +417,7 @@
 .source-record > small {
   font-size: 8px;
   letter-spacing: 1px;
-  color: #a49bbb;
+  color: var(--text);
 }
 .source-record blockquote {
   margin: 10px 0;
@@ -445,14 +425,14 @@
   border-left: 2px solid #8a7ea3;
   font-family: Georgia, serif;
   font-size: 16px;
-  color: #d9e0db;
+  color: var(--text);
 }
 .source-record > strong {
   font-size: 11px;
 }
 .source-record p {
   font-size: 10px;
-  color: #a3b8c2;
+  color: var(--text);
   line-height: 1.6;
 }
 .source-filename {
@@ -532,7 +512,7 @@
   gap: 10px;
 }
 .related-research h3 small {
-  color: #bda4d7;
+  color: var(--text);
 }
 .related-card {
   display: flex;
@@ -546,7 +526,7 @@
   background: #b9a2d709;
   border: 1px solid #bda6df28;
   border-radius: 5px;
-  color: #cbd9df;
+  color: var(--text);
   font-size: 12px;
   cursor: pointer;
   line-height: 1.6;
@@ -555,11 +535,12 @@
   width: 100%;
   font-weight: 500;
 }
+.related-card > svg { color: #cbd9df; }
 .related-card small {
   display: block;
   width: 100%;
   font-size: 10px;
-  color: #8da5b3;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 .research-destinations {
@@ -638,4 +619,32 @@
     overflow: auto;
     scrollbar-width: thin;
   }
+}
+
+.archive-search {margin:0 0 14px}
+.archive-search input, .archive-filters select {font-size:12px}
+.archive-filters {margin-bottom:14px}
+.archive-result {gap:5px;padding:15px 10px}
+.archive-result strong {font-weight:600;font-size:13px;color:var(--text)}
+.archive-course {display:block;font-size:13px;line-height:1.55;color:var(--text);overflow-wrap:anywhere}
+.archive-result .archive-course {font-size:11.5px}
+.archive-course small {display:block;color:var(--text);font-size:12px;margin-top:3px}
+.archive-result .archive-course small {font-size:11px}
+.research-card .paper-confirmation{font-size:14px;cursor:pointer;align-items:center;margin:20px 0}
+.paper-confirmation input {margin:0;width:18px;height:18px;flex-shrink:0;accent-color:#9fdcca}
+.research-journal {margin:18px 0;gap:12px}
+.research-journal label {display:grid;gap:5px;font-size:14px;font-weight:500;color:var(--text)}
+.research-journal textarea {font:inherit;font-weight:400;line-height:1.45;border-radius:10px;padding:8px 11px;min-height:calc(2.9em + 18px);overflow:hidden;resize:none}
+.research-journal textarea:focus {outline:1px solid #aadacd}
+.research-section-title small {font-size:11px}
+.research-journal details p{white-space:pre-wrap;overflow-wrap:anywhere}
+.archive-mobile-intro{display:none}
+.research-card:focus{outline:none}
+@media(max-width:700px){
+ .archive-mobile-intro{display:block;color:var(--text);font-size:13px;line-height:1.55;margin:0 0 15px}
+ .archive-result strong{font-size:14px}
+ .archive-result .archive-course{font-size:12px}
+ .archive-search input,.archive-filters select,.research-journal textarea {font-size:16px}
+ .archive-filters select{padding:10px 6px}
+ .research-card .paper-confirmation{min-height:44px}
 }

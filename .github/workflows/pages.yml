@@ -19,8 +19,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
+      - run: test -n "$VITE_ACADEMIC_ORIGIN"
+        env:
+          VITE_ACADEMIC_ORIGIN: ${{ vars.VITE_ACADEMIC_ORIGIN }}
       - run: npm run build
         env:
+          VITE_ACADEMIC_ORIGIN: ${{ vars.VITE_ACADEMIC_ORIGIN }}
           VITE_ONLINE: 'true'
           VITE_BASE_PATH: /30-30/
       - uses: actions/upload-pages-artifact@v4

@@ -1,5 +1,6 @@
-import { metrics, type Curriculum } from "./domain";
+import { requiredTaskProgress, type Curriculum } from "./domain";
 import type { Profile } from "./profiles";
+import { retiredCompetitiveTasks } from "./curriculum-cleanup";
 
 export const ACADEMIC_INTRO =
   "Built from our supplied course materials and lecture-slide outlines, with a shared goal of 30/30 in every course. Research is supplementary.";
@@ -30,14 +31,17 @@ export function playerSummary(
   const courses = SHARED_COURSES.map((id) => {
     const world = curriculum.worlds.find((w) => w.id === id);
     const participating = profile.subjectIds.includes(id);
+    // This legacy summary uses the original task registry, separate from sharedScore.
+    const core = world && requiredTaskProgress(world.levels, profile.progress);
+    const retired = retiredCompetitiveTasks(id);
+    const percent = core && core.total
+      ? ((core.done + retired.filter((taskId) => profile.progress.tasks[taskId] === true).length) / (core.total + retired.length)) * 100
+      : null;
     return {
       id,
       title: world?.title ?? id,
       participating,
-      percent:
-        participating && world
-          ? metrics(world, profile.progress).percent
-          : null,
+      percent: participating ? percent : null,
     };
   });
   return {

@@ -1,3 +1,4 @@
+import { gzipSync, gunzipSync, strFromU8, strToU8 } from "fflate";
 import { supabase } from "./config";
 import { seed, type SaveData } from "../domain";
 import { initialResearch } from "../research";
@@ -25,15 +26,40 @@ import {
 } from "../community";
 import type { PlayerSummary } from "../academic";
 
-type Pending = { profile: Profile; shared: SharedContent; operation: string };
+import { cacheFor, changes, patched, sha, type Sealed } from "./sync";
+const conflict =
+  "Another device has newer progress. Your pending save is preserved on this device. Export this session before loading the cloud version.";
+type Pending = {
+  profile: Profile;
+  shared?: SharedContent;
+  operation: string;
+  base?: string | null;
+  lineage?: string[];
+};
+type Snapshot = { document: CloudDocument; operation: string };
 type CloudDocument = Profile & {
   privateContent?: SharedContent;
   privateContentJson?: string;
 };
 function privateContent(document: CloudDocument | null | undefined) {
-  return document?.privateContentJson
-    ? (JSON.parse(document.privateContentJson) as SharedContent)
-    : document?.privateContent;
+  if (!document?.privateContentJson) return document?.privateContent;
+  const raw = JSON.parse(document.privateContentJson);
+  if (raw.encoding !== "gzip-base64") return raw as SharedContent;
+  const bytes = Uint8Array.from(atob(raw.payload), (c) => c.charCodeAt(0));
+  return JSON.parse(strFromU8(gunzipSync(bytes))) as SharedContent;
+}
+
+// Compress only the optional custom catalog. Task flags stay queryable and the
+// server keeps its existing document limit. Older plain JSON is still accepted.
+function encodePrivateContent(shared: SharedContent) {
+  const bytes = gzipSync(strToU8(JSON.stringify(shared)), {
+    level: 6,
+    mtime: 0,
+  });
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 8192)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return JSON.stringify({ encoding: "gzip-base64", payload: btoa(binary) });
 }
 const courseSource = structuredClone(seed);
 export const cloudContent = (): SharedContent => ({
@@ -42,6 +68,16 @@ export const cloudContent = (): SharedContent => ({
   catalog: initialResearch().catalog,
   revision: 0,
 });
+function isCustom(shared: SharedContent) {
+  const canonical = cloudContent();
+  return (
+    (shared.curriculum !== canonical.curriculum &&
+      JSON.stringify(shared.curriculum) !==
+        JSON.stringify(canonical.curriculum)) ||
+    (shared.catalog !== canonical.catalog &&
+      JSON.stringify(shared.catalog) !== JSON.stringify(canonical.catalog))
+  );
+}
 function check(error: { message: string } | null) {
   if (error) throw Error(error.message);
 }
@@ -55,11 +91,12 @@ const fileIds = (p: Profile) => [
 /** Durable pending saves are isolated from the original local profile database. */
 export class OnlineRepository {
   readonly community: OnlineCommunity;
-  private readonly committed = new Map<number, string>();
   private constructor(
     readonly uid: string,
     private db: IDBDatabase,
   ) {
+    this.draftKey = [uid, this.slot];
+    this.cache = cacheFor(uid);
     this.community = new OnlineCommunity(this);
   }
   static async open(uid: string) {
@@ -70,33 +107,218 @@ export class OnlineRepository {
     };
     return new OnlineRepository(uid, await request(r));
   }
-  async pending(): Promise<Pending | undefined> {
-    return transaction(this.db, ["drafts"], "readonly", (tx) =>
-      request(tx.objectStore("drafts").get(this.uid)),
-    );
+  private snapshot?: Snapshot;
+  private baseline?: string;
+  private pull?: Promise<CloudDocument | null>;
+  private initialized = false;
+  private ticket?: string;
+  private readonly slot = crypto.randomUUID();
+  private draftKey: IDBValidKey;
+  private readonly cache: ReturnType<typeof cacheFor>;
+  private readonly uploaded = new Set<string>();
+  private inFlight?: string;
+  // Network commits are serialized, but a later edit must survive a stalled request.
+  // Keep the newest waiting state next to the in-flight operation, under the same CAS.
+  private waiting?: { data: SaveData; navigation: ProfileNavigation };
+  private staging?: Pending;
+  private buffered = Promise.resolve();
+  queueDraft(data: SaveData, navigation: ProfileNavigation) {
+    const item = { data, navigation };
+    this.waiting = item;
+    if (this.staging) this.bufferLatest(this.staging);
+    return () => {
+      if (this.waiting === item) this.waiting = undefined;
+    };
   }
-  async cloud(): Promise<CloudDocument | null> {
-    const { data, error } = await supabase
-      .from("mq_profiles")
-      .select("document")
-      .eq("user_id", this.uid)
-      .maybeSingle();
-    check(error);
-    if (data?.document) {
-      const doc = data.document as CloudDocument;
-      this.committed.set(
-        doc.revision,
-        JSON.stringify(
-          validateProfile(doc, privateContent(doc) ?? cloudContent()),
-        ),
-      );
+  private bufferLatest(current: Pending) {
+    const item = this.waiting;
+    if (!item) return;
+    const key = this.draftKey;
+    this.buffered = this.buffered
+      .catch(() => {})
+      .then(async () => {
+        if (item !== this.waiting || current !== this.staging) return;
+        const { data, navigation } = item;
+        const shared = {
+          curriculum: data.curriculum,
+          source: data.source,
+          catalog: data.research.catalog,
+          revision: current.shared?.revision ?? 0,
+        };
+        const next: Pending = {
+          profile: { ...current.profile, ...personalState(data), navigation },
+          operation: crypto.randomUUID(),
+          base: current.base,
+          lineage: [...(current.lineage ?? []), current.operation],
+          shared: isCustom(shared) ? shared : undefined,
+        };
+        const entry = this.cache
+          ? { sealed: await this.cache.seal("next/" + current.operation, next) }
+          : { next };
+        await transaction(this.db, ["drafts"], "readwrite", async (tx) => {
+          const store = tx.objectStore("drafts");
+          const row = await request(store.get(key));
+          if (row?.operation === current.operation)
+            store.put({ ...row, waiting: entry }, key);
+        });
+      });
+    // The corresponding normal save still runs and surfaces storage failures.
+    void this.buffered.catch(() => {});
+  }
+  private async draft() {
+    const pair = await transaction(
+      this.db,
+      ["drafts"],
+      "readonly",
+      async (tx) => {
+        const s = tx.objectStore("drafts");
+        if (this.ticket)
+          return {
+            key: this.draftKey,
+            row: await request(s.get(this.draftKey)),
+          };
+        if (this.initialized) return;
+        const legacy = await request(s.get(this.uid));
+        if (legacy) return { key: this.uid, row: legacy };
+        const found = await request(
+          s.openCursor(IDBKeyRange.bound([this.uid, ""], [this.uid, "\uffff"])),
+        );
+        if (found) return { key: found.key, row: found.value };
+      },
+    );
+    this.initialized = true;
+    if (!pair?.row) return;
+    const { row, key } = pair;
+    if (this.ticket && this.ticket !== row.operation) throw Error(conflict);
+    const value: Pending = row.encrypted
+      ? await this.cache?.unseal<Pending>(
+          "draft/" + row.operation,
+          row.encrypted,
+        )
+      : row;
+    if (!value) throw Error("Sign in again to recover this pending save.");
+    const recovering = !this.ticket;
+    this.draftKey = key;
+    this.ticket = value.operation;
+    if (recovering && row.waiting) {
+      const next: Pending = row.waiting.sealed
+        ? await this.cache?.unseal<Pending>(
+            "next/" + value.operation,
+            row.waiting.sealed,
+          )
+        : row.waiting.next;
+      if (!next) throw Error("Sign in again to recover this pending save.");
+      await this.stage(next);
+      return next;
     }
-    return data?.document ?? null;
+    return value;
+  }
+  async pending() {
+    return this.draft();
+  }
+  private async stage(value: Pending) {
+    const row = this.cache
+      ? {
+          operation: value.operation,
+          encrypted: await this.cache.seal("draft/" + value.operation, value),
+        }
+      : value;
+    await transaction(this.db, ["drafts"], "readwrite", async (tx) => {
+      const s = tx.objectStore("drafts");
+      const old = await request(s.get(this.draftKey));
+      if (old?.operation !== this.ticket) throw Error(conflict);
+      s.put(row, this.draftKey);
+    });
+    this.ticket = value.operation;
+    this.staging = value;
+    this.bufferLatest(value);
+  }
+  private async release(operation: string, force = false) {
+    await this.buffered;
+    const retain = !!this.waiting && !force;
+    this.staging = undefined;
+    if (retain) return;
+    await transaction(this.db, ["drafts"], "readwrite", async (tx) => {
+      const s = tx.objectStore("drafts");
+      if ((await request(s.get(this.draftKey)))?.operation === operation)
+        s.delete(this.draftKey);
+    });
+    this.ticket = undefined;
+    this.draftKey = [this.uid, this.slot];
+  }
+  private async remember(document: CloudDocument, operation: string) {
+    if (document.id !== this.uid) throw Error("Sign in again.");
+    const normalized = validateProfile(
+      document,
+      privateContent(document) ?? cloudContent(),
+    );
+    this.baseline = JSON.stringify(normalized);
+    this.snapshot = { document: structuredClone(document), operation };
+    await this.cache?.write("profile", this.snapshot);
+  }
+  async cloud() {
+    if (!this.pull)
+      this.pull = this.pullLatest().finally(() => {
+        this.pull = undefined;
+      });
+    return this.pull;
+  }
+  private async pullLatest(): Promise<CloudDocument | null> {
+    const prior =
+      this.snapshot ?? (await this.cache?.read<Snapshot>("profile"));
+    const custom = prior?.document.privateContentJson;
+    const { data, error } = await supabase.rpc("mq_pull", {
+      p_owner: this.uid,
+      p_revision: prior?.document.revision ?? 0,
+      p_base: prior?.operation ?? null,
+      p_custom: custom ? await sha(custom) : null,
+    });
+    check(error);
+    if (!data) {
+      this.snapshot = undefined;
+      this.baseline = undefined;
+      return null;
+    }
+    if (
+      this.snapshot &&
+      prior !== this.snapshot &&
+      this.snapshot.document.revision > data.revision
+    )
+      return structuredClone(this.snapshot.document);
+    if (
+      prior &&
+      prior.operation === data.operation &&
+      prior.document.revision === data.revision
+    ) {
+      if (!this.snapshot) await this.remember(prior.document, prior.operation);
+      return structuredClone(prior.document);
+    }
+    const doc: CloudDocument =
+      data.document ??
+      (prior && data.changes && prior.document.revision + 1 === data.revision
+        ? {
+            ...patched(prior.document, data.changes),
+            revision: data.revision,
+            savedAt: data.savedAt,
+          }
+        : null);
+    if (
+      !doc ||
+      doc.revision !== data.revision ||
+      !data.operation ||
+      (data.reuseCustom && !custom)
+    )
+      throw Error(conflict);
+    if (data.reuseCustom) doc.privateContentJson = custom;
+    await this.remember(doc, data.operation);
+    return doc;
   }
   async load() {
     const remote = await this.cloud(),
       pending = await this.pending();
-    const stored = pending?.shared ?? privateContent(remote) ?? cloudContent();
+    const stored = pending
+      ? (pending.shared ?? cloudContent())
+      : (privateContent(remote) ?? cloudContent());
     const updated = reconcileSource(
       {
         ...initialSave(stored.curriculum),
@@ -117,84 +339,222 @@ export class OnlineRepository {
     const p = pending?.profile ?? remote;
     return { shared, profiles: p ? [validateProfile(p, shared)] : [] };
   }
-  async players(): Promise<PlayerSummary[]> {
-    const { data, error } = await supabase
-      .from("mq_player_summaries")
-      .select("summary");
-    check(error);
-    return (data ?? [])
-      .map((r) => r.summary as PlayerSummary)
-      .sort((a, b) => a.name.localeCompare(b.name));
+  private summaries = new Map<string, PlayerSummary>();
+  private lobbyRequest?: Promise<PlayerSummary[]>;
+  private playersLoaded = false;
+  private sorted() {
+    return [...this.summaries.values()].sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
   }
-  subscribe(listener: () => void) {
-    const channel = supabase
-      .channel(`profile-${this.uid}-${crypto.randomUUID()}`)
-      .on(
+  async players(refresh = false): Promise<PlayerSummary[]> {
+    if (this.lobbyRequest) return this.lobbyRequest;
+    if (this.playersLoaded && !refresh) return this.sorted();
+    this.lobbyRequest = this.updatePlayers().finally(() => {
+      this.lobbyRequest = undefined;
+    });
+    return this.lobbyRequest;
+  }
+  private async updatePlayers() {
+    const known = Object.fromEntries(
+      this.sorted().map((p) => [p.id, p.updatedAt]),
+    );
+    const { data, error } = await supabase.rpc("mq_lobby_changes", {
+      p_known: known,
+    });
+    check(error);
+    for (const id of data.removed)
+      if (this.summaries.get(id)?.updatedAt === known[id])
+        this.summaries.delete(id);
+    for (const p of data.changed)
+      if (this.summaries.get(p.id)?.updatedAt === known[p.id])
+        this.summaries.set(p.id, p);
+    this.playersLoaded = true;
+    return this.sorted();
+  }
+  subscribe(
+    listener: (online?: boolean) => void,
+    players?: (items: PlayerSummary[]) => void,
+  ) {
+    const channel = supabase.channel("profile-" + crypto.randomUUID()).on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "mq_profile_signal",
+        filter: "user_id=eq." + this.uid,
+      },
+      (event) => {
+        const row = event.new as { operation?: string; revision?: number };
+        if (
+          row.operation &&
+          (row.operation === this.inFlight ||
+            row.operation === this.snapshot?.operation)
+        )
+          return;
+        if (event.eventType === "DELETE" && event.old.user_id !== this.uid)
+          return;
+        listener();
+      },
+    );
+    if (players)
+      channel.on(
         "postgres_changes",
         { event: "*", schema: "public", table: "mq_player_summaries" },
-        listener,
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "mq_profiles",
-          filter: `user_id=eq.${this.uid}`,
+        (event) => {
+          if (event.eventType === "DELETE")
+            this.summaries.delete(event.old.user_id);
+          else this.summaries.set(event.new.user_id, event.new.summary);
+          players(this.sorted());
         },
-        listener,
-      )
-      .subscribe();
-    window.addEventListener("online", listener);
+      );
+    // Close the initial snapshot/subscription race and repair missed events after reconnect.
+    channel.subscribe((status) => {
+      if (status === "SUBSCRIBED") listener();
+    });
+    const online = () => listener(true);
+    window.addEventListener("online", online);
     return () => {
       void supabase.removeChannel(channel);
-      window.removeEventListener("online", listener);
+      window.removeEventListener("online", online);
     };
   }
-  private async commit(profile: Profile, shared: SharedContent) {
-    const before = await this.pending();
-    const operation =
-      before &&
-      JSON.stringify(before.profile) === JSON.stringify(profile) &&
-      JSON.stringify(before.shared) === JSON.stringify(shared)
-        ? before.operation
-        : crypto.randomUUID();
-    await transaction(this.db, ["drafts"], "readwrite", async (tx) => {
-      tx.objectStore("drafts").put({ profile, shared, operation }, this.uid);
-    });
-    // Files must reach private durable storage before a save can refer to them.
+  private async commit(
+    profile: Profile,
+    shared: SharedContent,
+    replace = false,
+  ) {
+    const pending = await this.pending();
+    const previous =
+      pending?.operation === this.snapshot?.operation &&
+      profile.revision === this.snapshot?.document.revision
+        ? undefined
+        : pending;
+    const customized = isCustom(shared);
+    const encoded = customized ? encodePrivateContent(shared) : undefined;
+    const same =
+      previous &&
+      JSON.stringify(previous.profile) === JSON.stringify(profile) &&
+      ((!previous.shared && !customized) ||
+        JSON.stringify(previous.shared) === JSON.stringify(shared));
+    const operation = same ? previous.operation : crypto.randomUUID();
+    let revision = profile.revision;
+    const baseMatches = this.snapshot?.document.revision === revision;
+    const base =
+      replace || previous?.base === undefined
+        ? baseMatches
+          ? this.snapshot?.operation
+          : null
+        : previous.base;
+    const lineage =
+      previous && !replace
+        ? [...(previous.lineage ?? []), ...(same ? [] : [previous.operation])]
+        : [];
+    const draft: Pending = {
+      profile,
+      shared: customized ? shared : undefined,
+      operation,
+      base: base ?? null,
+      lineage,
+    };
+    await this.stage(draft);
     for (const id of fileIds(profile)) {
+      if (
+        this.uploaded.has(id) ||
+        (this.snapshot && fileIds(this.snapshot.document).includes(id))
+      )
+        continue;
       const file = await this.files(this.uid).read(id);
       if (!file)
         throw Error("A PDF attachment is missing. Reattach it before saving.");
       await this.uploadFile(id, file);
     }
-    const canonical = cloudContent();
-    const customized =
-      JSON.stringify(shared.curriculum) !==
-        JSON.stringify(canonical.curriculum) ||
-      JSON.stringify(shared.catalog) !== JSON.stringify(canonical.catalog);
-    const document: CloudDocument = {
-      ...profile,
-      ...(customized ? { privateContentJson: JSON.stringify(shared) } : {}),
-    };
-    const { data, error } = await supabase.rpc("mq_save_profile", {
-      p_document: document,
-      p_expected_revision: profile.revision,
-      p_operation: operation,
-    });
-    if (error)
-      throw Error(
-        error.code === "40001"
-          ? "Another device has newer progress. Your pending save is preserved on this device. Export this session before loading the cloud version."
-          : `Not synchronized: ${error.message}. Your pending save remains on this device.`,
+    // A previous response may have been lost. Advance the base only if it was our
+    // own operation, never when a different tab or device has advanced it.
+    if (previous && !replace) await this.cloud();
+    const snap = this.snapshot;
+    if (
+      snap?.operation === operation &&
+      snap.document.revision === revision + 1
+    ) {
+      await this.release(operation);
+      return { profile: validateProfile(snap.document, shared), shared };
+    }
+    let expected = base ?? null;
+    if (
+      snap &&
+      snap.document.revision === revision + 1 &&
+      lineage.includes(snap.operation)
+    ) {
+      revision = snap.document.revision;
+      expected = snap.operation;
+      draft.base = expected;
+      draft.profile = { ...profile, revision };
+      draft.lineage = [];
+      await this.stage(draft);
+    }
+    if (
+      revision > 0 &&
+      (!expected ||
+        expected !== snap?.operation ||
+        revision !== snap.document.revision)
+    )
+      throw Error(conflict);
+    const document: CloudDocument = JSON.parse(
+      JSON.stringify({ ...profile, revision, privateContentJson: encoded }),
+    );
+    let patch: ReturnType<typeof changes> | null = null;
+    if (snap && revision > 0 && !replace) {
+      patch = changes(snap.document, document).filter(
+        (c) => !["id", "revision", "savedAt", "createdAt"].includes(c.path[0]),
       );
-    const saved = validateProfile(data, shared);
-    this.committed.set(saved.revision, JSON.stringify(saved));
-    await transaction(this.db, ["drafts"], "readwrite", async (tx) => {
-      tx.objectStore("drafts").delete(this.uid);
-    });
-    return { profile: saved, shared };
+      if (!patch.length) {
+        // A reverted offline edit must still check the remote revision.
+        const current = await this.cloud();
+        if (!current || this.snapshot?.operation !== expected)
+          throw Error(conflict);
+        await this.release(operation);
+        return { profile: validateProfile(current, shared), shared };
+      }
+      if (patch.length > 512) patch = null;
+    }
+    this.inFlight = operation;
+    try {
+      const { data, error } = await supabase.rpc("mq_save_delta", {
+        p_owner: this.uid,
+        p_expected_revision: revision,
+        p_base: expected,
+        p_operation: operation,
+        p_changes: patch,
+        p_document: patch ? null : document,
+      });
+      if (error)
+        throw Error(
+          error.code === "40001"
+            ? conflict
+            : "Not synchronized: " +
+                error.message +
+                ". Your pending save remains on this device.",
+        );
+      if (
+        data?.operation !== operation ||
+        data.revision !== revision + 1 ||
+        !data.savedAt ||
+        !data.createdAt
+      )
+        throw Error(conflict);
+      const ack = {
+        ...document,
+        revision: data.revision,
+        savedAt: data.savedAt,
+        createdAt: data.createdAt,
+      };
+      await this.remember(ack, operation);
+      await this.release(operation);
+      return { profile: validateProfile(ack, shared), shared };
+    } finally {
+      this.inFlight = undefined;
+    }
   }
   async save(
     p: Profile,
@@ -202,6 +562,7 @@ export class OnlineRepository {
     data: SaveData,
     navigation: ProfileNavigation,
   ) {
+    const customBefore = this.snapshot?.document.privateContentJson;
     const next = { ...p, ...personalState(data), navigation };
     const nextShared = {
       ...shared,
@@ -211,7 +572,7 @@ export class OnlineRepository {
     };
     if (
       !(await this.pending()) &&
-      JSON.stringify(next) === this.committed.get(p.revision) &&
+      JSON.stringify(next) === this.baseline &&
       JSON.stringify(nextShared) === JSON.stringify(shared) &&
       p.revision > 0
     ) {
@@ -221,8 +582,15 @@ export class OnlineRepository {
           "Cloud profile is unavailable. Export this session before reloading.",
         );
       return {
-        profile: validateProfile(current, shared),
-        shared: privateContent(current) ?? shared,
+        pulled: true,
+        profile: validateProfile(
+          current,
+          privateContent(current) ?? cloudContent(),
+        ),
+        shared:
+          customBefore === current.privateContentJson
+            ? shared
+            : (privateContent(current) ?? cloudContent()),
       };
     }
     return this.commit(next, nextShared);
@@ -262,13 +630,15 @@ export class OnlineRepository {
       throw Error("Private attachments belong to the signed-in profile.");
     return {
       read: async (id) => {
-        const cached: ResearchFile | undefined = await transaction(
+        const cached: ResearchFile | Sealed | undefined = await transaction(
           this.db,
           ["files"],
           "readonly",
           (tx) => request(tx.objectStore("files").get([this.uid, id])),
         );
-        if (cached) return cached;
+        if (cached && "data" in cached) return cached;
+        if (cached && this.cache)
+          return this.cache.unseal<ResearchFile>("file/" + id, cached);
         const { data: meta, error } = await supabase
           .from("mq_files")
           .select("name")
@@ -287,9 +657,7 @@ export class OnlineRepository {
         for (let i = 0; i < bytes.length; i += 8192)
           binary += String.fromCharCode(...bytes.slice(i, i + 8192));
         const file = { name: meta.name, data: btoa(binary) };
-        await transaction(this.db, ["files"], "readwrite", async (tx) => {
-          tx.objectStore("files").put(file, [this.uid, id]);
-        });
+        await this.cacheFile(id, file);
         return file;
       },
       write: async (files) => {
@@ -302,13 +670,17 @@ export class OnlineRepository {
             throw Error(
               "An attachment with this ID already exists. Import stopped to protect the saved PDF.",
             );
-          await transaction(this.db, ["files"], "readwrite", async (tx) => {
-            tx.objectStore("files").put(file, [this.uid, id]);
-          });
+          await this.cacheFile(id, file);
           await this.uploadFile(id, file);
         }
       },
     };
+  }
+  private async cacheFile(id: string, file: ResearchFile) {
+    const row = this.cache ? await this.cache.seal("file/" + id, file) : file;
+    await transaction(this.db, ["files"], "readwrite", async (tx) => {
+      tx.objectStore("files").put(row, [this.uid, id]);
+    });
   }
   private async uploadFile(id: string, file: ResearchFile) {
     const path = filePath(this.uid, id);
@@ -319,7 +691,10 @@ export class OnlineRepository {
       .eq("id", id)
       .maybeSingle();
     check(metaError);
-    if (meta) return;
+    if (meta) {
+      this.uploaded.add(id);
+      return;
+    }
     const bytes = Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0));
     const upload = await supabase.storage
       .from("research-pdfs")
@@ -345,6 +720,7 @@ export class OnlineRepository {
         { onConflict: "user_id,id" },
       );
     check(insert.error);
+    this.uploaded.add(id);
   }
   async backup(): Promise<ProfileBackup> {
     const { shared, profiles } = await this.load();
@@ -374,12 +750,18 @@ export class OnlineRepository {
     // Bind imported state to the authenticated owner, never to a user-supplied identity.
     const profile = {
       ...source,
+      progress: current?.progress.study
+        ? {
+            ...source.progress,
+            study: { ...current.progress.study, ...source.progress.study },
+          }
+        : source.progress,
       // Importing another owner's backup cannot grant public-display consent.
       publicSummaryConsent: current?.publicSummaryConsent === true,
       id: this.uid,
       revision: current?.revision ?? 0,
     };
-    await this.commit(profile, backup.shared);
+    await this.commit(profile, backup.shared, true);
   }
   async remove(p: Profile) {
     const { data, error } = await supabase.functions.invoke("delete-profile", {
@@ -391,19 +773,28 @@ export class OnlineRepository {
         data?.error ??
           "Profile deletion was not completed. Retry to finish removing private PDFs.",
       );
+    this.snapshot = undefined;
+    this.baseline = undefined;
+    this.ticket = undefined;
+    this.uploaded.clear();
+    await this.cache?.clear();
     await transaction(this.db, ["drafts", "files"], "readwrite", async (tx) => {
       tx.objectStore("drafts").delete(this.uid);
+      tx.objectStore("drafts").delete(
+        IDBKeyRange.bound([this.uid, ""], [this.uid, "\uffff"]),
+      );
       tx.objectStore("files").delete(
         IDBKeyRange.bound([this.uid, ""], [this.uid, "\uffff"]),
       );
     });
   }
   async discardPending() {
-    await transaction(this.db, ["drafts"], "readwrite", async (tx) => {
-      tx.objectStore("drafts").delete(this.uid);
-    });
+    const current = await this.pending();
+    if (current) await this.release(current.operation, true);
+    this.initialized = false;
   }
   async clearCache() {
+    await this.cache?.clear();
     await transaction(this.db, ["files"], "readwrite", async (tx) => {
       tx.objectStore("files").delete(
         IDBKeyRange.bound([this.uid, ""], [this.uid, "\uffff"]),
@@ -418,34 +809,74 @@ export class OnlineRepository {
 class OnlineCommunity implements CommunityGateway {
   readonly scope = "shared" as const;
   constructor(private repo: OnlineRepository) {}
-  async list() {
-    const [{ data, error }, players] = await Promise.all([
-      supabase
-        .from("mq_posts")
-        .select("*")
-        .order("created_at", { ascending: false }),
-      this.repo.players(),
-    ]);
-    check(error);
-    return (data ?? []).map((r) => {
-      const author = players.find((p) => p.id === r.author_id);
-      return postSchema.parse({
-        id: r.id,
-        author: {
-          id: r.author_id,
-          name: author?.name ?? "Former player",
-          avatarId: author?.avatarId ?? "astronaut-male",
-        },
-        body: r.body,
-        category: r.category,
-        parentId: r.parent_id,
-        createdAt: new Date(r.created_at).toISOString(),
-        updatedAt: new Date(r.updated_at).toISOString(),
-        revision: r.revision,
-        sequence: r.sequence,
-        deleted: r.deleted,
+  private rows = new Map<string, CommunityPost>();
+  private before: number | null = null;
+  private cursor: number | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
+  private view?: Promise<{
+    posts: CommunityPost[];
+    seen: number;
+    unread: number;
+    more: boolean;
+  }>;
+  private viewKey = "";
+  private dirty = 0;
+  board(open: boolean, reader: string, older = false) {
+    const key = [open, reader, older, this.dirty].join("/");
+    if (this.view && this.viewKey === key) return this.view;
+    const job = this.queue
+      .catch(() => {})
+      .then(async () => {
+        const { data, error } = await supabase.rpc("mq_board", {
+          p_open: open,
+          p_reader: reader === this.repo.uid,
+          p_since: this.cursor,
+          p_before: older ? this.before : null,
+        });
+        check(error);
+        if (open) {
+          const players = await this.repo.players();
+          for (const r of data.items) {
+            const author = players.find((p) => p.id === r.author_id);
+            const post = postSchema.parse({
+              id: r.id,
+              author: {
+                id: r.author_id,
+                name: author?.name ?? "Former player",
+                avatarId: author?.avatarId ?? "astronaut-male",
+              },
+              body: r.body,
+              category: r.category,
+              parentId: r.parent_id,
+              createdAt: new Date(r.created_at).toISOString(),
+              updatedAt: new Date(r.updated_at).toISOString(),
+              revision: r.revision,
+              sequence: r.sequence,
+              deleted: r.deleted,
+            });
+            this.rows.set(post.id, post);
+          }
+          if ("before" in data) this.before = data.before;
+          this.cursor = data.cursor;
+        }
+        return {
+          posts: open
+            ? [...this.rows.values()].sort((a, b) => b.sequence - a.sequence)
+            : [],
+          seen: Number(data.seen),
+          unread: Number(data.unread),
+          more: !!this.before,
+        };
+      })
+      .finally(() => {
+        if (this.view === job) this.view = undefined;
       });
-    });
+    this.viewKey = key;
+    this.queue = this.view = job;
+    return job;
+  }
+  async list() {
+    return (await this.board(true, this.repo.uid)).posts;
   }
   async connect(): Promise<CommunitySession> {
     const own = (await this.repo.players()).find((p) => p.id === this.repo.uid);
@@ -465,6 +896,7 @@ class OnlineCommunity implements CommunityGateway {
         p_delete: remove,
       });
       check(error);
+      this.dirty++;
     };
     return {
       identity: { id: own.id, name: own.name, avatarId: own.avatarId },
@@ -476,6 +908,7 @@ class OnlineCommunity implements CommunityGateway {
           p_parent: d.parentId ?? null,
         });
         check(error);
+        this.dirty++;
         const p = (await this.list()).find((p) => p.id === data);
         if (!p) throw Error("Message saved but could not be reloaded.");
         return p;
@@ -506,9 +939,21 @@ class OnlineCommunity implements CommunityGateway {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "mq_posts" },
-        listener,
+        (event) => {
+          const row = event.new as { change_id?: number };
+          if (
+            row.change_id &&
+            this.cursor !== null &&
+            row.change_id <= this.cursor
+          )
+            return;
+          this.dirty++;
+          listener();
+        },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") listener();
+      });
     return () => {
       void supabase.removeChannel(ch);
     };

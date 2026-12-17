@@ -19,12 +19,15 @@ type Finish = (
 ) => Promise<void>;
 type TourEnvironment = {
   programming: boolean;
+  programmingCs?: boolean;
+  examCourses?: boolean;
   hasResearch: boolean;
   listMode: boolean;
 };
 interface TourControl {
   step: number | null;
   owner: string;
+  originId?: string | null;
   returnVersion: number;
   busy: boolean;
   error: string;
@@ -87,15 +90,15 @@ export function GameTourProvider({ children }: { children: ReactNode }) {
     try {
       if (before.current && !(await before.current()))
         throw Error("Save your current changes before continuing the tour.");
-      if (next === null || next === 13) {
+      if (next === null || next === 12) {
         if (!finish.current) throw Error("Profile is not ready. Try again.");
         await finish.current(
-          next === 13 ? "completed" : "skipped",
+          next === 12 ? "completed" : "skipped",
           origin.current,
         );
         setStep(null);
         setReturnVersion((v) => v + 1);
-      } else setStep(Math.max(0, Math.min(12, next)));
+      } else setStep(Math.max(0, Math.min(11, next)));
     } catch (e) {
       setError(readableError(e));
     } finally {
@@ -114,6 +117,7 @@ export function GameTourProvider({ children }: { children: ReactNode }) {
     () => ({
       step,
       owner,
+      originId: origin.current?.worldId,
       returnVersion,
       busy,
       error,
@@ -149,96 +153,115 @@ export function GameTourProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function tourSteps(env: TourEnvironment, owner: string) {
+export function tourSteps(env: TourEnvironment) {
+  const programming = env.programming || env.programmingCs;
+  const phone =
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(pointer:coarse), (max-width:700px)")?.matches;
+  const scene = env.listMode ? ".fallback-map" : ".three-world canvas";
+  const checklist = ".side-panel";
   return [
     {
-      title: "Welcome & academic foundation",
-      target: ".scene-intro",
-      text: "Road to 30/30 is our shared aim of earning the maximum grade in each course. These worlds follow our supplied curricula and lecture-slide references, with comprehensive coverage as the goal. Research adds context; it is not compulsory curriculum.",
+      title: "Road to 30/30",
+      target: ".topbar .brand",
+      text: "30/30 is the maximum grade. The bars track coverage. Practice here without changing your work.",
     },
     {
-      title: "Competitive progress",
-      target: `[data-profile-id="${owner}"]`,
-      text: "Your profile score is the equal-weight average of Neural Foundations and Foundations of Cognitive Psychology and Neuroscience I. Research and other courses do not count; N/A means both shared courses are not selected. Compare progress to encourage each other—these scores are local to this browser for now.",
+      title: "Choose your profile",
+      target: ".ranks-button",
+      text: "Select your avatar to enter. Leaderboard is optional. It counts Neural Foundations, Cognitive Psychology and Neuroscience I, and one MATLAB course equally.",
     },
     {
       title: "Community Board",
       target: ".community-board",
-      text: "Open the board to share study tips, questions, encouragement, resources or prayer requests, and reply to classmates. Select your own profile before posting; only your local identity can edit its messages. This tour allows drafts but publishes nothing.",
+      text: "Open the board to read group discussions and reply. Your notes stay private.",
     },
     {
-      title: "Course worlds",
-      target: ".world-dock",
-      text: "Choose one of your selected courses to enter its world. Each course shows its own study completion; hiding a course later keeps its saved progress.",
-    },
-    {
-      title: "World navigation",
-      target: env.listMode ? ".fallback-map" : ".three-world canvas",
-      text: env.listMode
-        ? "You are using the accessible list view, which keeps all topics available without 3D. Settings lets you return to 3D, where dragging rotates, right-dragging pans and scrolling zooms."
-        : "Drag to rotate, right-drag to pan and scroll to zoom; on touch screens use one finger to rotate and two to pan or zoom. Try the camera, then recenter whenever you need.",
-    },
-    {
-      title: "Navigation modes",
-      target: env.listMode ? ".fallback-map" : ".exploration-modes",
-      text: env.listMode
-        ? "The list view follows the same courses, lessons and topics. In 3D, Course Overview frames the whole world, Lesson Overview frames a lecture and Explore Mini Topics focuses on individual topics."
-        : "Course Overview frames the whole world; Lesson Overview frames a lecture; Explore Mini Topics focuses on individual topics. Pan, rotate and zoom freely in each mode—try switching between them.",
-    },
-    {
-      title: "Topics & subtopics",
-      target: ".side-panel .panel-body",
-      text: env.programming
-        ? "Programming follows the supplied assignment and milestone tasks; six task names remain provisional. Open a topic and tick only work you have actually completed. Every topic is accessible in any order."
-        : "Each topic opens its own checklist with the supplied slide references and presentation filenames where available. Tick only material you have studied; the tour never completes it for you. All topics are accessible in any order.",
-    },
-    {
-      title: "Avatar movement",
-      target: env.listMode ? ".fallback-map" : ".three-world canvas",
-      text: env.listMode
-        ? "↑ selects the next topic and ↓ selects the previous one, without changing completion. In 3D those keys walk along the roads, while clicking a destination triggers fast direct levitation."
-        : "↑ walks to the next topic and ↓ walks back along the roads, including between lessons; details update immediately. Clicking any destination keeps the fast direct levitation. Try both—neither action completes study tasks.",
-    },
-    {
-      title: "Research Archive",
-      target: env.hasResearch ? ".research-card" : ".research-archive",
-      text: env.hasResearch
-        ? "Each research card keeps its citation, lecture sources, review state, personal journal and optional PDF or article link together. Paper review and lecture-context review are distinct, and research progress is separate from course completion. Try opening the journal fields or source details."
-        : "Research references appear here when supplied for your selected courses; your current course has none. Cards support citations, private journals, PDFs and links, with review progress tracked separately from core study.",
-    },
-    {
-      title: "Exam calendar",
-      target: ".exam-row",
-      text: "Check exam countdowns, registration windows and your registration status here. Registration tracking records your own reminder state; it does not register you with the university. Exam results are recorded separately from study completion.",
-    },
-    {
-      title: "Progress tracking",
+      title: "Course map",
       target: ".profile-overall",
-      text: "Course completion is completed required tasks divided by all required tasks. Overall study progress includes only your selected courses; the shared-course comparison gives its two courses equal weight. Completion measures study coverage, not a predicted exam grade—or your height.",
+      text:
+        (env.listMode
+          ? "Choose a course from the list."
+          : phone
+            ? "Tap an island, then open the course."
+            : "Select an island to enter its course.") +
+        " The two bars track core work and research separately.",
     },
     {
-      title: "Saving & backups",
+      title: "Look around",
+      target: scene,
+      text: env.listMode
+        ? "Select a topic from the list. Switch to 3D in Settings when available."
+        : phone
+          ? "Drag to orbit. Use two fingers to pan or pinch to zoom. Recenter returns to your explorer."
+          : "Drag to orbit, right-drag to pan and scroll or pinch to zoom. Recenter returns to your explorer.",
+    },
+    {
+      title: "Find a field",
+      target: env.listMode ? ".dock-toggle" : ".exploration-modes",
+      text: "Course Overview shows the route. Lesson Overview focuses on one field. Use the bottom chevron to hide or restore courses.",
+    },
+    {
+      title: programming ? "Exercises" : "Topics and subtopics",
+      target: checklist,
+      text: programming
+        ? "Follow the exercise instructions. Tick completed tasks, then use Next Topic."
+        : "Choose View Slide. Try the arrows and +, then close to return. Tick the checkbox and use Next Topic.",
+    },
+    {
+      title: "Travel",
+      target: scene,
+      text: env.listMode
+        ? "Use the arrows to move between topics. Change direction to reverse immediately."
+        : (phone ? "Tap" : "Click") +
+          " a house to fly there. Open Topic shows its checklist. Walk across bridges with ↑ ↓ ← → and press the opposite arrow to reverse.",
+    },
+    programming
+      ? {
+          title: "MATLAB Academy",
+          target: checklist,
+          text: "Use the course checklist to track Academy work separately from worksheets.",
+        }
+      : {
+          title: "Research and Quiz Hub",
+          target: ".trial-hub",
+          text: "Open Research Papers at the end of a field. Look for required readings, optional papers and slide citations. In the Archive, search by course or lecture, tick papers you’ve read and keep private notes.",
+        },
+    programming
+      ? {
+          title: env.programmingCs ? "Course test" : "Final assessment",
+          target: checklist,
+          text: env.programmingCs
+            ? "Tick the course test when complete. It is separate from MATLAB Academy."
+            : "The castle opens your final assessment. Check dates in Exam calendar.",
+        }
+      : {
+          title: "Lesson Quiz",
+          target: ".trial-hub",
+          text: "Choose Easy, Medium or Difficult. Answer, read feedback and return from supporting slides. Save result shows latest and best. Choose again to retry. Quizzes never affect study or research progress. Tour results are temporary.",
+        },
+    {
+      title: "Saving and backups",
       target: ".save-button",
-      text: "Changes save automatically; Save gives an explicit confirmation only after storage succeeds. Your data and PDFs stay in this browser at this address. Use Manage profile to export or import a backup before changing devices or clearing browser data.",
+      text: "Changes save automatically. Save confirms the time. Manage Profiles lets you export a backup. Replay from Game Tour.",
     },
     {
-      title: "Profile management",
+      title: "Profile settings",
       target: ".profile-editor",
-      text: "Preview another avatar here; Save profile commits your choice. You can also edit your name, select courses and export a personal backup; importing is available after the tour. Switching profiles saves first, and each player keeps independent progress and private notes.",
+      text: "Preview avatars and courses here. After the tour, use Manage Profiles to save changes.",
     },
   ];
 }
 type Rect = { top: number; left: number; width: number; height: number };
 function TourOverlay() {
   const tour = useGameTour()!,
+    [ready, setReady] = useState(false),
     [rect, setRect] = useState<Rect | null>(null),
     [view, setView] = useState({ width: 1200, height: 800 }),
     card = useRef<HTMLElement>(null),
     targetRef = useRef<HTMLElement | null>(null);
   const current =
-    tour.step === null
-      ? null
-      : tourSteps(tour.environment, tour.owner)[tour.step];
+    tour.step === null ? null : tourSteps(tour.environment)[tour.step];
   useEffect(() => {
     if (!current) {
       setRect(null);
@@ -246,7 +269,23 @@ function TourOverlay() {
     }
     let first = true;
     const measure = () => {
-      const el = document.querySelector<HTMLElement>(current.target);
+      const el =
+        document.querySelector<HTMLElement>(current.target) ??
+        (tour.step === 6
+          ? document.querySelector<HTMLElement>(
+              ".side-panel .panel-body,.three-world canvas,.fallback-map",
+            )
+          : null);
+      setReady(
+        !!el &&
+          (tour.step === 6
+            ? !!el.querySelector(".slide-access button")
+            : tour.step === 8
+              ? !!el.querySelector(".study-work")
+              : tour.step === 9
+                ? !!el.querySelector(".lesson-hub .study-link")
+                : true),
+      );
       targetRef.current = el;
       const width = window.innerWidth,
         height = window.innerHeight;
@@ -317,6 +356,13 @@ function TourOverlay() {
       120,
     );
     const tab = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        void tour.go(null);
+        return;
+      }
       if (e.key !== "Tab") return;
       const selector =
         'button:not(:disabled),a[href],input:not(:disabled),textarea:not(:disabled),select:not(:disabled),[tabindex="0"]';
@@ -389,11 +435,19 @@ function TourOverlay() {
       >
         <header>
           <span>Game Tour</span>
-          <span>{tour.step + 1}/13</span>
+          <span>
+            {tour.step + 1}/12{" "}
+            <button aria-label="Close tour" onClick={() => void tour.go(null)}>
+              ×
+            </button>
+          </span>
         </header>
         <h2 id="tour-title">{current.title}</h2>
         <p>{current.text}</p>
         <div className="tour-demos">
+          {tour.step === 3 && (
+            <button onClick={() => void tour.go(4)}>Enter course</button>
+          )}
           {tour.step === 4 && !tour.environment.listMode && (
             <button onClick={() => void tour.demonstrate("recenter")}>
               Recenter camera
@@ -412,14 +466,33 @@ function TourOverlay() {
               </button>
             </>
           )}
-          {tour.step === 8 && tour.environment.hasResearch && (
-            <button onClick={() => void tour.demonstrate("journal")}>
-              Show journal fields
+          {tour.step === 5 && (
+            <button onClick={() => void tour.demonstrate("strip")}>
+              Toggle course strip
             </button>
           )}
-          {tour.step === 11 && (
-            <button onClick={() => void tour.demonstrate("save")}>
-              Save now
+          {tour.environment.hasResearch && tour.step === 6 && (
+            <button
+              disabled={!ready}
+              onClick={() => void tour.demonstrate("slides")}
+            >
+              View Slide
+            </button>
+          )}
+          {tour.environment.hasResearch && tour.step === 8 && (
+            <button
+              disabled={!ready}
+              onClick={() => void tour.demonstrate("reading")}
+            >
+              Open Research Papers
+            </button>
+          )}
+          {tour.environment.hasResearch && tour.step === 9 && (
+            <button
+              disabled={!ready}
+              onClick={() => void tour.demonstrate("quiz")}
+            >
+              Lesson Quiz
             </button>
           )}
         </div>
@@ -447,7 +520,7 @@ function TourOverlay() {
             className="tour-next"
             onClick={() => void tour.go(tour.step! + 1)}
           >
-            {tour.step === 12 ? "Finish" : "Next"}
+            {tour.step === 11 ? "Finish" : "Next"}
           </button>
         </footer>
       </section>

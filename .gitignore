@@ -6,5 +6,9 @@ test-results/
 *.log
 deploy/private/
 .release/
+tmp/pdfs/
 .env*
 !.env.example
+/ROAD TO 30-30 - VERIFIED SOURCE MATERIALS/
+/.academic/
+__pycache__/

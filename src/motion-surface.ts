@@ -12,7 +12,7 @@ import { buildAvatarFigure } from "./avatar-sculpt";
 import { noPick } from "./interaction";
 import { surfaceHeight } from "./landscape";
 import {
-  shorelineRadius,
+  surfaceRadius,
   topicEntrance,
   type Point3,
   type WorldLayout,
@@ -59,7 +59,7 @@ const cellSize = 12;
 const planarDistance = (a: Point3, b: Point3) =>
   Math.hypot(a[0] - b[0], a[2] - b[2]);
 
-/** Broad-phase grid followed by rendered-geometry intersections. Built per journey,
+/** Broad-phase grid followed by rendered-geometry intersections. Built per scene,
  * never per animation frame. Instanced props retain their individual transforms. */
 export class MotionSurface {
   private ground: Ground[] = [];
@@ -173,6 +173,9 @@ export class MotionSurface {
           }
       }
   }
+  clearSamples() {
+    this.heights.clear();
+  }
   road(x: number, z: number) {
     let best = { distance: Infinity, height: -Infinity, bridge: false };
     for (const { a, b, bridge } of this.pathCells.get(
@@ -200,9 +203,7 @@ export class MotionSurface {
     let ground = -Infinity;
     for (const g of this.ground) {
       const angle = Math.atan2(z - g.region.center[2], x - g.region.center[0]);
-      const edge =
-        shorelineRadius(g.region, angle) *
-        (1 + 0.018 * Math.sin(angle * 13 + g.region.seed));
+      const edge = surfaceRadius(g.region, angle);
       if (
         Math.hypot(x - g.region.center[0], z - g.region.center[2]) >
         edge * 0.995
@@ -236,8 +237,9 @@ export class MotionSurface {
       for (const o of this.layout.outposts ?? [])
         if (Math.hypot(x - o.center[0], z - o.center[2]) < 13.5)
           ground = Math.max(ground, o.center[1] + 0.15);
-      if (Math.hypot(x - this.layout.gate[0], z - this.layout.gate[2]) < 9)
-        ground = Math.max(ground, this.layout.gate[1]);
+      const { gate } = this.layout;
+      if (gate && Math.hypot(x - gate[0], z - gate[2]) < 9)
+        ground = Math.max(ground, gate[1]);
     }
     const value = { ground, top };
     this.heights.set(key, value);
@@ -278,7 +280,9 @@ export class MotionSurface {
     return undefined;
   }
   flightClearance(from: Point3, to: Point3, avatar: AvatarEnvelope) {
-    let peak = Math.max(from[1], to[1]);
+    // An in-flight redirect can already be above the required clearance.
+    // Repeated turns should not keep lifting the avatar farther into the sky.
+    let peak = to[1];
     // Conservative swept bounds cover thin spires between terrain samples.
     for (const { bounds } of this.colliders) {
       let lo = 0,
@@ -314,6 +318,6 @@ export class MotionSurface {
       if (Number.isFinite(s.top))
         peak = Math.max(peak, s.top + avatar.footOffset);
     }
-    return peak - Math.max(from[1], to[1]) + 3.5;
+    return Math.max(0, peak + 3.5 - Math.max(from[1], to[1]));
   }
 }

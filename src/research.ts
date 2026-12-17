@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { coursePackage } from "./course-content";
+import { coursePackage, optionalCoursePackage } from "./course-content";
 import type { Curriculum } from "./domain";
+import { archivedSectionIds, excludedLevelIds, excludedTaskIds } from "./curriculum-cleanup";
 
 export const reviewStates = [
   "not_started",
@@ -22,38 +23,53 @@ export const stateLabels: Record<ReviewState, string> = {
 const ids = z.array(z.string().min(1));
 const indexedMetadata = {
   sourceRecordId: z.string().optional(),
+  sourceCategory: z.string().optional(),
   titleAsIndexed: z.string().optional(),
   documentType: z.string().optional(),
   researchFocusAsIndexed: z.string().optional(),
   attributionNote: z.string().nullable().optional(),
   qualifiedIdentification: z.boolean().optional(),
+  countsAsPaper: z.boolean().optional(),
+  authorsAsIndexed: z.string().optional(),
+  yearAsIndexed: z.string().optional(),
+  publicationAsSupplied: z.string().optional(),
+  doiVerified: z.boolean().optional(),
+  doiTranscriptionAsSupplied: z.string().optional(),
+  doiVerificationSource: z.string().url().optional(),
 };
 const mappingSchema = z
   .object({
-    slide: z.number().int().positive(),
+    slide: z.number().int().positive().optional(),
+    pdfPages: z.string().optional(),
+    slideLabel: z.string().optional(),
+    mergedPdfPage: z.number().int().positive().optional(),
     mappedLectureBlockId: z.string(),
     levelIds: ids,
     candidateTaskIds: ids,
     status: z.string(),
     note: z.string().nullable(),
   })
-  .passthrough();
+  .passthrough()
+  .refine((mapping) => !!(mapping.slide || mapping.pdfPages));
 const referenceSchema = z
   .object({
     ...indexedMetadata,
     id: z.string(),
     worldId: z.string(),
-    indexEntryNumber: z.number(),
+    indexEntryNumber: z.union([z.number(), z.string().min(1)]),
     rawCitation: z.string(),
     entryType: z.string(),
     bibliographicVerification: z.string(),
     source: z
       .object({
         indexPdfPage: z.number(),
+        originalFigure: z.boolean().optional(),
         lectureBlockId: z.string(),
         lectureRange: z.array(z.number()),
         filename: z.string(),
         slides: z.array(z.number()),
+        pdfPages: ids.optional(),
+        slideLabels: ids.optional(),
         annotation: z.string().nullable(),
         attributionStatus: z.enum(["D", "N", "I", "R", "B"]).optional(),
       })
@@ -77,6 +93,7 @@ const itemSchema = z
     entryTypes: ids,
     lectureBlockIds: ids,
     linkedLevelIds: ids,
+    resourceLevelIds: ids.optional(),
     candidateTaskIds: ids,
     primaryLevelId: z.string().nullable(),
     defaultReviewState: z.enum(reviewStates),
@@ -164,13 +181,61 @@ export const researchCatalogSchema = z
 export type ResearchCatalog = z.infer<typeof researchCatalogSchema>;
 export type ResearchItem = z.infer<typeof itemSchema>;
 export type ResearchReference = z.infer<typeof referenceSchema>;
+function studyResearchCatalog(catalog: ResearchCatalog): ResearchCatalog {
+  const references = catalog.references.map((ref) => ({
+    ...ref,
+    slideMappings: ref.slideMappings.map((mapping) => ({
+      ...mapping,
+      levelIds: mapping.levelIds.filter((id) => !excludedLevelIds.has(id)),
+      candidateTaskIds: mapping.candidateTaskIds.filter((id) => !excludedTaskIds.has(id)),
+    })),
+  }));
+  const lectureBlocks = catalog.lectureBlocks.map((lecture) =>
+    archivedSectionIds.has(lecture.lectureBlockId) ? { ...lecture, outpostId: null } : lecture,
+  );
+  const reviewItems = catalog.reviewItems.map((item) => {
+    const linkedLevelIds = item.linkedLevelIds.filter((id) => !excludedLevelIds.has(id));
+    return {
+      ...item,
+      linkedLevelIds,
+      candidateTaskIds: item.candidateTaskIds.filter((id) => !excludedTaskIds.has(id)),
+      primaryLevelId: item.primaryLevelId && excludedLevelIds.has(item.primaryLevelId)
+        ? linkedLevelIds[0] ?? null : item.primaryLevelId,
+    };
+  });
+  return {
+    ...catalog,
+    references,
+    reviewItems,
+    lectureBlocks,
+    stats: {
+      ...catalog.stats,
+      researchOutposts: lectureBlocks.filter((lecture) => lecture.outpostId).length,
+      worlds: catalog.stats.worlds.map((w) => ({ ...w,
+        researchOutpostCount: lectureBlocks.filter((lecture) => lecture.worldId === w.worldId && lecture.outpostId).length,
+      })),
+    },
+  };
+}
 const original = researchCatalogSchema.parse(coursePackage("research"));
 const cognitive = researchCatalogSchema.parse(coursePackage("cognitiveResearch"));
+const bridging = optionalCoursePackage("bridging") && optionalCoursePackage("bridgingResearch");
+const stimulation = bridging && optionalCoursePackage("stimulation") && optionalCoursePackage("stimulationResearch");
+const language = stimulation && optionalCoursePackage("programmingCs") && optionalCoursePackage("language") && optionalCoursePackage("languageResearch");
+const dementia = language && optionalCoursePackage("dementia") && optionalCoursePackage("dementiaResearch");
+const catalogs = [
+  original,
+  cognitive,
+  ...(bridging ? [researchCatalogSchema.parse(bridging)] : []),
+  ...(stimulation ? [researchCatalogSchema.parse(stimulation)] : []),
+  ...(language ? [researchCatalogSchema.parse(language)] : []),
+  ...(dementia ? [researchCatalogSchema.parse(dementia)] : []),
+];
 export const legacyResearchCatalog = original;
 export const cognitiveResearchCatalog = cognitive;
-export const researchCatalog = researchCatalogSchema.parse({
+export const researchCatalog = studyResearchCatalog(researchCatalogSchema.parse({
   ...original,
-  sourcePackages: [original, cognitive].map((p) =>
+  sourcePackages: catalogs.map((p) =>
     Object.fromEntries(
       Object.entries(p).filter(
         ([k]) =>
@@ -183,37 +248,27 @@ export const researchCatalog = researchCatalogSchema.parse({
       ),
     ),
   ),
-  sourceRecords: cognitive.sourceRecords,
+  sourceRecords: catalogs.flatMap((p) => p.sourceRecords ?? []),
   attributionStatusLegend: cognitive.attributionStatusLegend,
-  references: [...original.references, ...cognitive.references],
-  reviewItems: [...original.reviewItems, ...cognitive.reviewItems],
-  lectureBlocks: [...original.lectureBlocks, ...cognitive.lectureBlocks],
-  provisionalDuplicateGroups: [
-    ...original.provisionalDuplicateGroups,
-    ...cognitive.provisionalDuplicateGroups,
-  ],
-  possibleDuplicateCandidates: [
-    ...original.possibleDuplicateCandidates,
-    ...cognitive.possibleDuplicateCandidates,
-  ],
+  references: catalogs.flatMap((p) => p.references),
+  reviewItems: catalogs.flatMap((p) => p.reviewItems),
+  lectureBlocks: catalogs.flatMap((p) => p.lectureBlocks),
+  provisionalDuplicateGroups: catalogs.flatMap((p) => p.provisionalDuplicateGroups),
+  possibleDuplicateCandidates: catalogs.flatMap((p) => p.possibleDuplicateCandidates),
   stats: {
-    indexedReferences: original.references.length + cognitive.references.length,
-    provisionalReviewCards:
-      original.reviewItems.length + cognitive.reviewItems.length,
-    researchOutposts: [
-      ...original.lectureBlocks,
-      ...cognitive.lectureBlocks,
-    ].filter((l) => l.outpostId).length,
-    slideOccurrences: [...original.references, ...cognitive.references].reduce(
+    indexedReferences: catalogs.flatMap((p) => p.references).length,
+    provisionalReviewCards: catalogs.flatMap((p) => p.reviewItems).length,
+    researchOutposts: catalogs.flatMap((p) => p.lectureBlocks).filter((l) => l.outpostId).length,
+    slideOccurrences: catalogs.flatMap((p) => p.references).reduce(
       (n, r) => n + r.slideMappings.length,
       0,
     ),
-    bibliographyRecords: cognitive.sourceRecords?.length ?? 0,
-    worlds: [...original.stats.worlds, ...cognitive.stats.worlds].sort(
+    bibliographyRecords: catalogs.flatMap((p) => p.sourceRecords ?? []).length,
+    worlds: catalogs.flatMap((p) => p.stats.worlds).sort(
       (a, b) => Number(a.worldOrder) - Number(b.worldOrder),
     ),
   },
-});
+}));
 export const noteFields = {
   researchQuestion: "Research question",
   method: "Methodology",
@@ -229,6 +284,8 @@ const notesSchema = z.object({
   personalNotes: z.string().default(""),
 });
 const recordSchema = z.object({
+  // Restore the exact previous context and date when a paper is unchecked.
+  beforePaper: z.object({state:z.enum(reviewStates),reviewedAt:z.string(),confirmed:z.boolean()}).optional(),
   state: z.enum(reviewStates).default("not_started"),
   notes: notesSchema.default({
     researchQuestion: "",
@@ -321,7 +378,14 @@ export function canonicalId(s: ResearchState, id: string) {
   return id;
 }
 export function reviewRecord(s: ResearchState, id: string) {
-  return s.records[canonicalId(s, id)] ?? emptyRecord();
+  const key = canonicalId(s, id);
+  if (s.records[key]) return s.records[key];
+  const initial = emptyRecord();
+  if (key.startsWith("human-language-")) {
+    const item = s.catalog.reviewItems.find((card) => card.id === key);
+    if (item) initial.state = item.defaultReviewState;
+  }
+  return initial;
 }
 const itemCache = new WeakMap<ResearchState, ResearchItem[]>();
 // Original records are immutable. Corrections and identity decisions are separate overlays.
@@ -343,6 +407,7 @@ export function researchItems(s: ResearchState): ResearchItem[] {
       displayCitation: ref.rawCitation,
       referenceIds: [ref.id],
       identityStatus: "separated_by_user",
+      resourceLevelIds: undefined,
       entryTypes: [ref.entryType],
       lectureBlockIds: [ref.source.lectureBlockId],
       linkedLevelIds: levels,
@@ -355,7 +420,7 @@ export function researchItems(s: ResearchState): ResearchItem[] {
     });
   }
   const groups = new Map<string, ResearchItem>();
-  for (const c of cards.filter((c) => c.referenceIds.length)) {
+  for (const c of cards.filter((c) => c.referenceIds.length || c.resourceLevelIds?.length)) {
     const id = canonicalId(s, c.id);
     const root = cards.find((x) => x.id === id) ?? c;
     const refs = c.referenceIds
@@ -376,11 +441,11 @@ export function researchItems(s: ResearchState): ResearchItem[] {
           ),
         ),
       ],
-      entryTypes: [...new Set(refs.map((r) => r.entryType))],
+      entryTypes: refs.length ? [...new Set(refs.map((r) => r.entryType))] : c.entryTypes,
     };
     const prior = groups.get(id);
     if (!prior) groups.set(id, { ...root, id, ...fields });
-    else
+    else {
       for (const k of [
         "referenceIds",
         "lectureBlockIds",
@@ -389,6 +454,11 @@ export function researchItems(s: ResearchState): ResearchItem[] {
         "entryTypes",
       ] as const)
         prior[k] = [...new Set([...prior[k], ...fields[k]])];
+    }
+    if (c.resourceLevelIds?.length) {
+      const merged = groups.get(id)!;
+      merged.resourceLevelIds = [...new Set([...(merged.resourceLevelIds ?? []), ...c.resourceLevelIds])];
+    }
   }
   const result = [...groups.values()];
   itemCache.set(s, result);
@@ -410,10 +480,15 @@ export function researchMetrics(
     context = cards.filter(
       (c) => reviewRecord(s, c.id).state === "reviewed_context",
     ).length;
+  const papers = cards.filter((card) => card.countsAsPaper !== false);
   return {
     total: cards.length,
     done: paper + context,
     paper,
+    papersRead: papers.filter(
+      (card) => reviewRecord(s, card.id).state === "reviewed_paper",
+    ).length,
+    paperTotal: papers.length,
     context,
     percent: cards.length ? ((paper + context) / cards.length) * 100 : 0,
   };
@@ -433,8 +508,12 @@ export function doiLink(value: string) {
     : null;
 }
 export function canReviewPaper(c: ResearchItem, r: ResearchRecord) {
+  // The citation on a slide can be qualified even when the publication itself is verified.
+  const verifiedPublication = c.countsAsPaper === true &&
+    c.doiVerified === true &&
+    !!doiLink(c.doiAsPrinted ?? "");
   const uncertain =
-    c.qualifiedIdentification ||
+    (c.qualifiedIdentification && !verifiedPublication) ||
     c.entryTypes.some((t) =>
       [
         "unpublished",
@@ -442,6 +521,8 @@ export function canReviewPaper(c: ResearchItem, r: ResearchRecord) {
         "thesis_unidentified",
         "historical_context",
         "book_or_course_reading",
+        "unresolved_citation",
+        "teaching_historical_illustrative",
       ].includes(t),
     );
   return (
@@ -587,23 +668,27 @@ export function reconcileResearch(
     ...next.filter((x) => !old.some((o) => o.id === x.id)),
   ];
   const lectures = [...s.catalog.lectureBlocks];
+  const incomingReferences = new Map(incoming.references.map((r) => [r.id, r]));
   for (const l of incoming.lectureBlocks) {
     const i = lectures.findIndex((x) => x.lectureBlockId === l.lectureBlockId);
     if (i < 0) lectures.push(l);
-    else
+    else {
+      // Reassign corrected occurrences without resurrecting their former outpost
+      // membership. Preserve any extra references supplied by a personal backup.
+      const retained = lectures[i].referenceIds.filter((id) => !incomingReferences.has(id));
+      const extraCards = s.catalog.references
+        .filter((r) => retained.includes(r.id))
+        .map((r) => r.reviewItemId);
       lectures[i] = {
         ...l,
-        referenceIds: [
-          ...new Set([...lectures[i].referenceIds, ...l.referenceIds]),
-        ],
-        reviewItemIds: [
-          ...new Set([...lectures[i].reviewItemIds, ...l.reviewItemIds]),
-        ],
+        referenceIds: [...l.referenceIds, ...retained],
+        reviewItemIds: [...new Set([...l.reviewItemIds, ...extraCards])],
       };
+    }
   }
   return {
     ...s,
-    catalog: {
+    catalog: studyResearchCatalog({
       ...incoming,
       references: append(s.catalog.references, incoming.references),
       reviewItems: append(s.catalog.reviewItems, incoming.reviewItems),
@@ -612,7 +697,7 @@ export function reconcileResearch(
         incoming.sourceRecords ?? [],
       ),
       lectureBlocks: lectures,
-    },
+    }),
   };
 }
 export function validateResearch(c: ResearchCatalog, core: Curriculum) {
@@ -650,7 +735,11 @@ export function validateResearch(c: ResearchCatalog, core: Curriculum) {
     )
       fail(`Unknown bibliography record: ${r.id}`);
     const w = core.worlds.find((w) => w.id === r.worldId);
-    if (!w || !w.lectureBlocks?.some((l) => l.id === r.source.lectureBlockId))
+    const knownSection = (id: string) => (
+      !!w?.lectureBlocks?.some((l) => l.id === id) ||
+      (w?.id === "human-language" && archivedSectionIds.has(id))
+    );
+    if (!knownSection(r.source.lectureBlockId))
       fail(`Unknown research lecture: ${r.id}`);
     if (
       !c.reviewItems.some(
@@ -660,11 +749,16 @@ export function validateResearch(c: ResearchCatalog, core: Curriculum) {
       fail(`Unassigned reference: ${r.id}`);
     if (
       JSON.stringify(r.source.slides) !==
-      JSON.stringify(r.slideMappings.map((m) => m.slide))
+      JSON.stringify(r.slideMappings.flatMap((m) => m.slide ?? []))
     )
       fail(`Missing slide occurrences: ${r.id}`);
+    if (
+      JSON.stringify(r.source.pdfPages ?? []) !==
+      JSON.stringify(r.slideMappings.flatMap((m) => m.pdfPages ?? []))
+    )
+      fail(`Missing PDF page occurrences: ${r.id}`);
     for (const m of r.slideMappings) {
-      if (!w!.lectureBlocks!.some((l) => l.id === m.mappedLectureBlockId))
+      if (!knownSection(m.mappedLectureBlockId))
         fail("Unknown mapped lecture");
       for (const id of m.levelIds)
         if (!w!.levels.some((l) => l.id === id))
@@ -710,7 +804,7 @@ export function validateResearch(c: ResearchCatalog, core: Curriculum) {
     if (
       l.referenceIds.length !== refs.length ||
       l.referenceIds.some((id) => !refs.some((r) => r.id === id)) ||
-      !!l.outpostId !== !!refs.length ||
+      !!l.outpostId !== (!!refs.length && !archivedSectionIds.has(l.lectureBlockId)) ||
       l.reviewItemIds.length !== new Set(refs.map((r) => r.reviewItemId)).size
     )
       fail(`Invalid outpost membership: ${l.lectureBlockId}`);

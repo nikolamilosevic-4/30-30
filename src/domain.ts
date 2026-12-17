@@ -1,10 +1,27 @@
 import { z } from "zod";
-import { coursePackage } from "./course-content";
+import { readingHouse, readingComplete, readingProgress, withReadingCredit } from "./mandatory-readings";
+import { coursePackage, optionalCoursePackage } from "./course-content";
+import { applyAcademicCleanup } from "./curriculum-cleanup";
+import { campusPrograms, campusWorldId } from "./campus-design";
 const rawSeed = coursePackage("programming") as { worlds: { id: string }[] };
 const neuralCurriculum = coursePackage("neural") as { id: string };
 const evolutionCurriculum = coursePackage("evolution") as { id: string };
 const cognitiveCurriculum = coursePackage("cognitive") as { id: string };
 const reasoningCurriculum = coursePackage("reasoning") as { id: string };
+const bridgingCurriculum = optionalCoursePackage("bridgingResearch") ? optionalCoursePackage("bridging") : undefined;
+const stimulationCurriculum =
+  bridgingCurriculum && optionalCoursePackage("stimulationResearch")
+    ? optionalCoursePackage("stimulation")
+    : undefined;
+const programmingCsCurriculum = stimulationCurriculum
+  ? optionalCoursePackage("programmingCs")
+  : undefined;
+const languageCurriculum = programmingCsCurriculum && optionalCoursePackage("languageResearch")
+  ? optionalCoursePackage("language")
+  : undefined;
+const dementiaCurriculum = languageCurriculum && optionalCoursePackage("dementiaResearch")
+  ? optionalCoursePackage("dementia") as Omit<World, "order"> | undefined
+  : undefined;
 
 const id = z
   .string()
@@ -21,18 +38,32 @@ export const dateSchema = z
   }, "Not a valid calendar date");
 const slideSourceSchema = z
   .object({
-    slideRange: z.string().min(1),
-    outlinePage: z.number().int().positive(),
+    slideRange: z.string().min(1).optional(),
+    pdfPages: z.string().min(1).optional(),
+    focusPages: z.string().min(1).optional(),
+    sourceElement: z.string().optional(),
+    originalText: z.string().optional(),
+    embeddedFigures: z.boolean().optional(),
+    pageAssets: z.array(z.object({ page: z.number().int().positive(), id })).optional(),
+    outlinePage: z.number().int().positive().optional(),
+    originalOnly: z.boolean().optional(),
     topicNumber: z.string().optional(),
     subtopicNumber: z.string().optional(),
     slideNumber: z.number().int().positive().optional(),
     sourceFilename: z.string().optional(),
+    slideLabel: z.string().optional(),
+    mergedPdfPage: z.number().int().positive().optional(),
+    mergedPdfPageStart: z.number().int().positive().optional(),
+    mergedPdfPageEnd: z.number().int().positive().optional(),
+    slideClassification: z.string().optional(),
     notes: z.array(z.string()).optional(),
     researchLinksAsPrinted: z.array(z.string()).optional(),
+    visualMaterial: z.array(z.string()).optional(),
     researchReviewItemIds: z.array(id).optional(),
     isVisualOrTransition: z.boolean().optional(),
   })
-  .passthrough();
+  .passthrough()
+  .refine((source) => !!(source.slideRange || source.pdfPages) && !!(source.originalOnly || source.outlinePage), "Supply a slide or PDF page reference.");
 const lectureBlockSchema = z
   .object({
     id,
@@ -50,6 +81,12 @@ const lectureBlockSchema = z
     courseSectionId: id.optional(),
     facultyBlockId: id.optional(),
     instructor: z.string().optional(),
+    overview: z.string().optional(),
+    centralIdea: z.string().optional(),
+    teachingBlockId: id.optional(),
+    teachingBlockPart: z.number().int().positive().optional(),
+    referenceMapAsSupplied: z.array(z.string()).optional(),
+    referenceMap: z.array(z.string()).optional(),
     slideCount: z.number().int().nonnegative().optional(),
     sourceFilename: z.string().optional(),
   })
@@ -79,9 +116,11 @@ const taskSchema = z
     id,
     title: z.string().trim().min(1),
     required: z.boolean(),
+    description: z.string().optional(),
     prerequisiteTaskIds: z.array(id).default([]),
     provisionalTitle: z.boolean().optional(),
     completed: z.boolean().optional(),
+    url: z.string().url().startsWith("https://").optional(),
     source: slideSourceSchema.optional(),
   })
   .passthrough();
@@ -99,34 +138,81 @@ const levelSchema = z
     ]),
     prerequisiteLevelIds: z.array(id).default([]),
     tasks: z.array(taskSchema).min(1),
+    introduction: z.string().optional(),
+    // A unit is an ordered view of the existing checklist, never a new saved ID.
+    studyUnits: z.array(z.object({
+      title: z.string().trim().min(1),
+      taskIds: z.array(id).min(1),
+      additionalSources: z.array(z.object({
+        title: z.string(),
+        description: z.string(),
+        slideNumber: z.number().int().positive(),
+        outlinePage: z.number().int().positive(),
+      })).optional(),
+    })).optional(),
     note: z.string().optional(),
+    deadline: z.object({
+      label: z.string().min(1),
+      certainty: z.enum(["reported", "tentative"]),
+    }).optional(),
     lectureBlockId: id.optional(),
+    campusProgram: z.enum(campusPrograms).optional(),
     source: slideSourceSchema.optional(),
+    resource: z.discriminatedUnion("kind", [
+      z.object({
+        kind: z.literal("reading"),
+        purpose: z.string(),
+        papers: z.array(z.object({ id, filename: z.string().optional() })).min(1),
+      }),
+      z.object({ kind: z.literal("videos") }),
+      z.object({ kind: z.literal("repository"), url: z.string().url().startsWith("https://") }),
+      z.object({
+        kind: z.literal("completion"),
+        routeStop: z.object({
+          afterLevelId: id,
+          point: z.number().gt(0).lt(1),
+          side: z.union([z.literal(-1), z.literal(1)]),
+          number: z.number().int().positive(),
+        }).optional(),
+      }),
+    ]).optional(),
   })
   .passthrough();
 export const examSchema = z
   .object({
-    date: dateSchema,
-    registrationOpens: dateSchema,
-    registrationCloses: dateSchema,
+    date: dateSchema.nullish(),
+    registrationOpens: dateSchema.nullish(),
+    registrationCloses: dateSchema.nullish(),
     session: z.number().int().positive().default(1),
     startTime: z.null().optional(),
     location: z.string().nullable().optional(),
   })
   .passthrough()
   .refine(
-    (e) => e.registrationOpens <= e.registrationCloses,
+    (e) => !e.registrationOpens || !e.registrationCloses || e.registrationOpens <= e.registrationCloses,
     "Registration must open on or before it closes",
   );
 export const worldSchema = z
   .object({
     id,
-    order: z.number().int().min(1).max(5),
+    order: z.number().int().positive(),
     title: z.string().trim().min(1),
     theme: z
       .object({ name: z.string().trim().min(1), description: z.string() })
       .passthrough(),
-    exam: examSchema,
+    exam: examSchema.nullable(),
+    assessmentSummary: z.string().optional(),
+    hasFinalExam: z.boolean().optional(),
+    examFormat: z.object({
+      kind: z.string(),
+      components: z.array(z.object({
+        title: z.string(),
+        credits: z.number().positive(),
+        minimumGrade: z.number().int().min(0).max(30),
+      })).min(1),
+      gradeRule: z.string(),
+    }).optional(),
+    progressionUnit: z.literal("topics").optional(),
     syllabusStatus: z.enum(["ready", "pending"]),
     levels: z.array(levelSchema),
     lectureBlocks: z.array(lectureBlockSchema).optional(),
@@ -136,6 +222,7 @@ export const worldSchema = z
       .object({
         slideNumberConvention: z.string().optional(),
         documentTitle: z.string().optional(),
+        crossPresentationConnections: z.array(z.string()).optional(),
       })
       .passthrough()
       .optional(),
@@ -146,7 +233,7 @@ const curriculumSchema = z
     schemaVersion: z.literal(1),
     appName: z.string(),
     timezone: z.literal("Europe/Rome"),
-    worlds: z.array(worldSchema).length(5),
+    worlds: z.array(worldSchema).min(5),
     initialProgress: z.object({
       completedTaskIds: z.array(id),
       registrationStatusByWorld: z.record(
@@ -172,6 +259,11 @@ export const WORLD_IDS = [
   "comparative-neuroanatomy",
   "cognitive-neuroscience",
   "reasoning-decision-making",
+  "bridging-fbn",
+  "brain-stimulation-multimodal",
+  "programming-cs",
+  "human-language",
+  campusWorldId,
 ];
 export const SUBJECT_NAMES = [
   "Introduction to Computer Programming for FBN (MATLAB)",
@@ -179,9 +271,17 @@ export const SUBJECT_NAMES = [
   "Comparative Neuroanatomy & Evolution",
   "Foundations of Cognitive Psychology and Neuroscience I",
   "Advanced Topics in Reasoning and Decision-Making",
+  "Bridging to FBN",
+  "Brain Stimulation and Multimodal Electrophysiological Recording",
+  "Intro to Computer Programming for CS (Matlab)",
+  "Introduction to Human Language",
+  "Cognitive Impairment and Dementia",
 ];
+export function isProgrammingWorld(world: World) {
+  return world.id === "programming" || world.id === "programming-cs";
+}
 export function parseCurriculum(value: unknown): Curriculum {
-  const c = curriculumSchema.parse(value);
+  const c = applyAcademicCleanup(curriculumSchema.parse(value));
   const allIds = new Set<string>();
   const claim = (s: string) => {
     if (allIds.has(s))
@@ -193,7 +293,7 @@ export function parseCurriculum(value: unknown): Curriculum {
   c.worlds.sort((a, b) => a.order - b.order);
   c.worlds.forEach((w, index) => {
     if (w.id !== WORLD_IDS[index] || w.order !== index + 1)
-      throw Error("Keep the five original world IDs and their order.");
+      throw Error("Keep the supported world IDs in their original order.");
     // Display-name migration applies equally to legacy saves, new imports and backups.
     // IDs, topics, dates and completion records remain independent of subject names.
     w.title = SUBJECT_NAMES[index];
@@ -404,24 +504,38 @@ export function parseCurriculum(value: unknown): Curriculum {
 export const seed = parseCurriculum({
   ...rawSeed,
   appName: "Road to 30/30",
-  worlds: rawSeed.worlds.map(
-    (world) =>
-      [
-        neuralCurriculum,
-        evolutionCurriculum,
-        cognitiveCurriculum,
-        reasoningCurriculum,
-      ].find((source) => source.id === world.id) ?? world,
-  ),
+  worlds: [
+    ...rawSeed.worlds.map(
+      (world) =>
+        [
+          neuralCurriculum,
+          evolutionCurriculum,
+          cognitiveCurriculum,
+          reasoningCurriculum,
+        ].find((source) => source.id === world.id) ?? world,
+    ),
+    ...(bridgingCurriculum ? [bridgingCurriculum] : []),
+    ...(stimulationCurriculum ? [stimulationCurriculum] : []),
+    ...(programmingCsCurriculum ? [programmingCsCurriculum] : []),
+    ...(languageCurriculum ? [languageCurriculum] : []),
+    ...(dementiaCurriculum ? [{
+      ...dementiaCurriculum,
+      order: WORLD_IDS.indexOf(campusWorldId) + 1,
+    }] : []),
+  ],
 });
 export interface Progress {
+  study?:import("./study-plan").Plan;
+  quizzes?: Record<string, { attempts: number; latest: number; best: number; total: number; at: string }>;
+  readingScopes?: Record<string, boolean>;
   tasks: Record<string, boolean>;
   registered: Record<string, boolean>;
   exams: Record<string, ExamStatus>;
   dateOverrides: Record<string, Exam>;
 }
 export interface Settings {
-  topicPanel?: import('./panel-window').PanelBounds;
+  dockCollapsed?:boolean;
+  topicPanel?: import("./panel-window").PanelBounds;
   quality: "low" | "high";
   reducedMotion: boolean;
   listMode: boolean;
@@ -437,9 +551,19 @@ export interface SaveData {
   savedAt: string;
 }
 export function isComplete(level: Level, p: Progress) {
+  const house = readingHouse(level.id);
+  if (house) return readingComplete(house, p);
   return level.tasks
     .filter((t) => t.required)
     .every((t) => p.tasks[t.id] === true);
+}
+export const countsTowardCourseProgress = (level: Level) =>
+  level.resource?.kind !== "completion" && !readingHouse(level.id);
+export function assignmentRouteStop(level: Level) {
+  return level.resource?.kind === "completion" ? level.resource.routeStop : undefined;
+}
+export function academicTopicNumber(world: World, level: Level) {
+  return level.order - world.levels.filter((entry) => entry.order < level.order && !countsTowardCourseProgress(entry)).length;
 }
 export function unmetLevel(level: Level, world: World, p: Progress): string[] {
   return level.prerequisiteLevelIds
@@ -472,6 +596,10 @@ export function toggleTask(
   // Prerequisite IDs remain source metadata; study access is deliberately nonlinear.
   return { ...p, tasks: { ...p.tasks, [task.id]: !p.tasks[task.id] } };
 }
+export function toggleStudyUnit(p: Progress, level: Level, taskIds: string[]): Progress {
+  const tasks = level.tasks.filter((task) => taskIds.includes(task.id));
+  return setTopicLearned(p, { ...level, tasks }, !tasks.every((task) => p.tasks[task.id]));
+}
 /** One atomic core-curriculum edit; research and all other saved fields are untouched. */
 export function setTopicLearned(
   p: Progress,
@@ -486,25 +614,58 @@ export function setTopicLearned(
     },
   };
 }
+/** Count required checklist items once, even when levels are grouped for display. */
+export function requiredTaskProgress(levels: readonly Level[], p: Progress) {
+  const taskIds = new Set<string>();
+  for (const level of levels.filter(countsTowardCourseProgress))
+    for (const task of level.tasks) if (task.required) taskIds.add(task.id);
+  let done = 0;
+  for (const id of taskIds) if (p.tasks[id] === true) done++;
+  const total = taskIds.size;
+  return { done, total, percent: total ? (done / total) * 100 : null };
+}
 export function metrics(world: World, p: Progress) {
-  const tasks = world.levels.flatMap((l) => l.tasks).filter((t) => t.required),
-    done = tasks.filter((t) => p.tasks[t.id]).length;
   const certificates = world.levels
     .filter((l) => l.type === "certificate_collection")
     .flatMap((l) => l.tasks)
     .filter((t) => t.prerequisiteTaskIds.length === 0);
+  const coursework = world.levels.filter(countsTowardCourseProgress);
+  const levelsDone = coursework.filter((l) => isComplete(l, p)).length;
+  const levelsTotal = coursework.length;
+  const academic = world.progressionUnit === "topics"
+    ? { done: levelsDone, total: levelsTotal, percent: levelsTotal ? (levelsDone / levelsTotal) * 100 : null }
+    : requiredTaskProgress(world.levels, p);
   return {
-    done,
-    total: tasks.length,
-    percent: tasks.length ? (done / tasks.length) * 100 : null,
-    levelsDone: world.levels.filter((l) => isComplete(l, p)).length,
-    levelsTotal: world.levels.length,
+    ...withReadingCredit(academic, readingProgress(world.id, p)),
+    levelsDone,
+    levelsTotal,
     certificatesDone: certificates.filter((t) => p.tasks[t.id]).length,
     certificatesTotal: certificates.length,
   };
 }
+
+export function courseCompletionLabel(world: World, percent: number | null) {
+  if (percent === null) return "Syllabus pending";
+  const units = (world.id === "cognitive-neuroscience" || world.id === "comparative-neuroanatomy")
+    ? "core curriculum" : world.progressionUnit === "topics"
+      ? "topics mastered"
+      : isProgrammingWorld(world) ? "assignments & tasks"
+      : world.levels.some((level) => level.studyUnits?.some((unit) => unit.taskIds.length > 1))
+        ? "source entries" : "required subtopics";
+  const value = Number(percent.toFixed(1));
+  return `${value}% of ${units}`;
+}
 export function effectiveExam(world: World, p: Progress) {
-  return p.dateOverrides[world.id] ?? world.exam;
+  if (world.hasFinalExam === false) return null;
+  const override = p.dateOverrides[world.id];
+  if (!override) return world.exam;
+  return {
+    ...world.exam,
+    ...override,
+    date: override.date ?? world.exam?.date,
+    registrationOpens: override.registrationOpens ?? world.exam?.registrationOpens,
+    registrationCloses: override.registrationCloses ?? world.exam?.registrationCloses,
+  };
 }
 export function romeToday(now = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -537,15 +698,12 @@ export function registrationState(
   now = new Date(),
 ) {
   const today = romeToday(now);
-  return registered
-    ? "Marked registered"
-    : today < exam.registrationOpens
-      ? "Not yet open"
-      : today > exam.registrationCloses
-        ? "Closed"
-        : today === exam.registrationCloses
-          ? "Closes today"
-          : "Open";
+  if (registered) return "Marked registered";
+  const { registrationOpens: opens, registrationCloses: closes } = exam;
+  if (opens && today < opens) return "Not yet open";
+  if (closes && today > closes) return "Closed";
+  if (closes && today === closes) return "Closes today";
+  return opens ? "Open" : null;
 }
 export function formatDate(date: string, year = false) {
   return new Intl.DateTimeFormat("en-GB", {

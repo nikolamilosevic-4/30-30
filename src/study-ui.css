@@ -1,0 +1,168 @@
+.ranks-button,
+.standings button,
+.daily-card button {
+  background: #445F7D;
+  color: var(--text);
+  border: 1px solid #ffffff20;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+.profiles-screen .ranks-button {
+  margin: 0 auto 18px;
+  font-size: 0.88rem;
+  color: var(--text);
+  display: flex;
+}
+.ranks-button:disabled,
+.standings button > svg { color: #e5f7f5; }
+.profiles-screen .ranks-button:disabled,
+.profiles-screen .ranks-button > svg { color: #ffe0a2; }
+.standings,
+.daily-card {
+  color: var(--text);
+  background: linear-gradient(145deg, #3C5571, var(--slate-blue) 25% 75%, #38516D);
+  border: 1px solid #9acabd42;
+  box-shadow: 0 12px 42px #050b1645;
+  border-radius: 18px;
+  padding: 16px;
+  text-align: left;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.standings {
+  margin: auto;
+  width: min(470px, 94vw);
+  max-height: 85dvh;
+  overflow: auto;
+}
+.standings::backdrop {
+  background: #031019c9;
+}
+.standings header,
+.daily-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 1rem;
+}
+.standings strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+.standings strong > svg { color: #ffdd98; }
+.standings p[role="alert"] { color: #eef8fc; }
+.standings ol {
+  padding: 0;
+  margin: 0;
+}
+.standings li {
+  display: grid;
+  grid-template-columns: 22px 40px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 6px;
+  border-radius: 12px;
+  margin: 5px 0;
+  background: #ffffff06;
+  font-variant-numeric: tabular-nums;
+}
+.standings img {
+  width: 40px;
+  border-radius: 10px;
+}
+.standings li[data-rank="1"] :is(b, span, progress) {
+  color: #ffdc91;
+}
+.standings li[data-rank="1"] {
+  background: #ffb63114;
+}
+.standings li[data-rank="2"] :is(b, span, progress) {
+  color: #dee6f4;
+}
+.standings li[data-rank="2"] {
+  background: #daedff12;
+}
+.standings li[data-rank="3"] :is(b, span, progress) {
+  color: #ffc19e;
+}
+.standings li[data-rank="3"] {
+  background: #d67c4715;
+}
+.standings progress {
+  color: #eef8fc;
+  display: block;
+  width: 100%;
+  height: 6px;
+  accent-color: currentColor;
+  margin-top: 3px;
+}
+.daily-card {
+  position: absolute;
+  z-index: 60;
+  right: 14px;
+  top: 76px;
+  width: min(350px, calc(100vw - 28px));
+  max-height: calc(100dvh - 112px);
+  overflow: auto;
+  pointer-events: auto;
+}
+.daily-card small {
+  display: block;
+  color: var(--text);
+  font-size: 0.8rem;
+}
+.daily-card p,
+.standings p {
+  margin: 9px 0;
+}
+.daily-card button:hover,
+.ranks-button:hover {
+  border-color: #77efd3;
+}
+@media (max-width: 700px) {
+  .daily-card {
+    top: 60px;
+  }
+  .daily-card button {
+    min-height: 38px;
+  }
+  .standings li {
+    font-size: 0.78rem;
+  }
+  .app .top-actions {
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex-shrink: 1;
+  }
+  .app .top-actions > * {
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 700px) {
+  .app .topbar .top-actions {
+    justify-content: flex-start;
+    gap: 3px;
+  }
+  .app.in-world .topbar .top-actions :is(.icon-button, .top-button) {
+    width: 32px;
+    min-width: 32px;
+    padding: 3px;
+  }
+  .app.in-world .top-actions .save-button {
+    font-size: 0;
+    gap: 0;
+  }
+}

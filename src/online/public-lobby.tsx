@@ -1,3 +1,5 @@
+import { Leaderboard } from "../leaderboard";
+import { publicStandings } from "./standings";
 import { useEffect, useState } from "react";
 import { ChevronDown, MessageCircle } from "lucide-react";
 import { avatarPortrait } from "../avatars";
@@ -35,17 +37,25 @@ export function PublicLobby({ authError = "" }: { authError?: string }) {
     [boardOpen, setBoardOpen] = useState(false);
   useEffect(() => {
     let active = true;
+    let version: string | null = null;
+    let pending = false;
     const refresh = async () => {
-      const { data, error } = await supabase
-        .from("mq_public_players")
-        .select("id,name,avatar_id,competitive_percent")
-        .order("name");
+      if (pending) return;
+      pending = true;
+      const { data, error } = await supabase.rpc("mq_public_changes", {
+        p_version: version,
+      });
+      pending = false;
       if (!active) return;
       if (error) {
+        version = null;
         setPlayers([]);
         setError("Public profiles are temporarily unavailable.");
       } else {
-        setPlayers(data ?? []);
+        if (data?.players) {
+          version = data.version;
+          setPlayers(data.players);
+        }
         setError("");
       }
     };
@@ -83,6 +93,7 @@ export function PublicLobby({ authError = "" }: { authError?: string }) {
         aria-label="Profile selection"
       >
         <h1>Who's studying?</h1>
+        <Leaderboard load={publicStandings} />
         <div className="profile-grid">
           {players.map((p) => (
             <div
@@ -141,6 +152,7 @@ export function PublicLobby({ authError = "" }: { authError?: string }) {
         >
           Sign in
         </button>
+        <p className="unitn-sign-in">Please sign in with your UniTrento email address.</p>
         <section className="community-board public-board">
           <button
             className="community-toggle"

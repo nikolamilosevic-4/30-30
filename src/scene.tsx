@@ -1,16 +1,29 @@
-import { useEffect, useMemo, useRef, type RefObject } from "react";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { OrbitControls } from "@react-three/drei";
-import { Object3D, PCFShadowMap, ACESFilmicToneMapping, Vector3 } from "three";
-import type { OrbitControls as OrbitImpl } from "three-stdlib";
-import { metrics, type Progress, type Settings, type World } from "./domain";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { readingHouse } from "./mandatory-readings";
+import { Canvas } from "@react-three/fiber";
+import { Object3D, PCFShadowMap, ACESFilmicToneMapping } from "three";
+import {
+  academicTopicNumber,
+  metrics,
+  type Progress,
+  type Settings,
+  type World,
+} from "./domain";
 import { Exploration } from "./exploration";
 import { artFor } from "./art-direction";
 import { Sea } from "./landscape";
-import { HubIsland, OverworldCauseways, HUB_POSITIONS } from "./overworld";
-import { SceneLabel, SceneLabelRoot } from "./scene-label";
-import { preciseEvents } from "./interaction";
+import { NeuralSky } from "./neural-grove";
+import { CodeSky } from "./simulation";
+import { WorldAtmosphere } from "./world-atmosphere";
+import { WorldHub } from "./course-menu";
+import { campusArtOrder } from "./campus-design";
+import { SceneLabelRoot } from "./scene-label";
+import { preciseEvents, type DestinationHover } from "./interaction";
 import { InteractionControls } from "./interaction-controls";
+import { DestinationAnchor, DestinationWindow } from "./destination-window";
+import { QuizButton } from "./lesson-library";
+import { researchMetrics } from "./research";
+import { worldArtOrder } from "./world-layout";
 import type {
   NavigationTelemetry,
   Point3,
@@ -18,92 +31,6 @@ import type {
   WorldLayout,
 } from "./world-layout";
 
-const colors = ["#8ce9d0", "#c1aff3", "#cfe1a2", "#a6ceef", "#f0ca9a"];
-const hubPositions = HUB_POSITIONS;
-function WorldHub({
-  worlds,
-  progress,
-  onWorld,
-}: {
-  worlds: World[];
-  progress: Progress;
-  onWorld: (id: string) => void;
-}) {
-  const { camera, size } = useThree(),
-    controls = useRef<OrbitImpl>(null),
-    moving = useRef(true);
-  const mobile = size.width <= 700;
-  const hubScale = mobile ? Math.max(1, (size.height / size.width) * 0.88) : 1;
-  const hubTarget = new Vector3(-8, 4, 1);
-  const hubCamera = new Vector3(88, 82, 116)
-    .multiplyScalar(hubScale)
-    .add(hubTarget);
-  useEffect(() => {
-    moving.current = true;
-  }, [size.width, size.height]);
-  useFrame((_, dt) => {
-    if (!moving.current || !controls.current) return;
-    camera.position.lerp(hubCamera, 1 - Math.exp(-dt * 3.5));
-    controls.current.target.lerp(hubTarget, 1 - Math.exp(-dt * 3.5));
-    controls.current.update();
-    if (camera.position.distanceTo(hubCamera) < 0.1) moving.current = false;
-  });
-  return (
-    <>
-      <OverworldCauseways orders={worlds.map((w) => w.order)} />
-      {worlds.map((w) => {
-        const position = hubPositions[w.order - 1],
-          p = metrics(w, progress),
-          color = colors[w.order - 1];
-        return (
-          <group
-            key={w.id}
-            position={position}
-            onClick={(e) => {
-              e.stopPropagation();
-              onWorld(w.id);
-            }}
-          >
-            <HubIsland order={w.order} />
-            <SceneLabel position={[0, mobile ? 0 : 1, 17]} center>
-              <button
-                className="subject-portal"
-                onClick={() => onWorld(w.id)}
-                aria-label={`Explore ${w.title}`}
-                title={w.title}
-                style={{ "--portal-color": color } as React.CSSProperties}
-              >
-                <span className="portal-number" aria-hidden="true">
-                  0{w.order}
-                </span>
-                <span className="portal-copy">
-                  <strong>{w.title}</strong>
-                  <small>
-                    {p.percent === null
-                      ? "Syllabus pending"
-                      : `${p.percent.toFixed(0)}% complete · ${w.levels.length} topics`}
-                  </small>
-                </span>
-              </button>
-            </SceneLabel>
-          </group>
-        );
-      })}
-      <OrbitControls
-        ref={controls}
-        onStart={() => {
-          moving.current = false;
-        }}
-        makeDefault
-        target={hubTarget}
-        minDistance={30}
-        maxDistance={Math.max(180, 180 * hubScale)}
-        maxPolarAngle={Math.PI / 2.1}
-        enableDamping
-      />
-    </>
-  );
-}
 export default function GameScene({
   avatarId,
   panelsHidden,
@@ -111,17 +38,22 @@ export default function GameScene({
   onOutpost,
   worlds,
   worldId,
+  lastWorldId,
   progress,
   settings,
   layout,
   region,
   mode,
   focusId,
+  windowId: pinnedWindowId,
+  onDestinationPress,
+  onTravel,
   travelId,
   travelKind,
   travelCommand,
+  onArrive,
   onWorld,
-  onLevel,
+  onOpenTopic,
   onLearned,
   onRegion,
   onTerritory,
@@ -139,17 +71,22 @@ export default function GameScene({
   onOutpost: (id: string) => void;
   worlds: World[];
   worldId: string | null;
+  lastWorldId: string | null;
   progress: Progress;
   settings: Settings;
   layout: WorldLayout | null;
   region: number;
   mode: ViewMode;
   focusId: string | null;
+  windowId: string | null;
+  onDestinationPress: (id: string | null) => void;
+  onTravel: (id: string) => void;
   travelId: string | null;
   travelKind: import("./walking").TravelKind;
   travelCommand: number;
+  onArrive: (id: string, command: number) => void;
   onWorld: (id: string) => void;
-  onLevel: (id: string) => void;
+  onOpenTopic: (id: string) => void;
   onLearned: (id: string, learned: boolean) => void;
   onRegion: (index: number) => void;
   onTerritory: (index: number) => void;
@@ -164,6 +101,8 @@ export default function GameScene({
   const world = worlds.find((w) => w.id === worldId),
     low = settings.quality === "low",
     labels = useRef<HTMLDivElement>(null),
+    destinationCard = useRef<HTMLElement>(null),
+    clearPreview = useRef<(() => void) | null>(null),
     diagnostics = useRef<HTMLDivElement>(null),
     canvas = useRef<HTMLCanvasElement | null>(null),
     failure = useRef(onFailure);
@@ -175,7 +114,23 @@ export default function GameScene({
     },
     [lost],
   );
-  const art = artFor(world?.order ?? 1);
+  const artOrder = world ? worldArtOrder(world) : 0;
+  const art = artFor(artOrder);
+  const matrix = artOrder === 1, cortex = artOrder === 2, alpine = artOrder === 4;
+  const [labelsReady, setLabelsReady] = useState(false);
+  const attachLabels = useCallback((element: HTMLDivElement | null) => {
+    labels.current = element;
+    setLabelsReady(!!element);
+  }, []);
+  const [hover, setHover] = useState<DestinationHover | null>(null);
+  const hoveredTopic = hover &&
+    layout?.checkpoints.find((cp) => cp.id === hover.id);
+  const hoveredHub = hover && layout?.outposts?.find((o) => o.id === hover.id);
+  const windowId = hoveredTopic?.id ?? hoveredHub?.id ?? pinnedWindowId;
+  const kingdom = world?.id === "bridging-fbn";
+  const technology = world?.order === 7;
+  const language = world?.order === 9;
+  const campus = artOrder === campusArtOrder;
   const sunTarget = useMemo(() => new Object3D(), []);
   const focus = layout?.outposts?.find((o) => o.id === focusId)?.center ??
     layout?.checkpoints.find((cp) => cp.id === focusId)?.position ??
@@ -183,14 +138,105 @@ export default function GameScene({
   useEffect(() => {
     sunTarget.position.set(...(focus as Point3));
   }, [sunTarget, focus]);
+  const topic = layout?.checkpoints.find((cp) => cp.id === windowId);
+  const reading = topic && readingHouse(topic.id);
+  const assignment = topic?.level.resource?.kind === "completion";
+  const examTopic = !!topic && topic.id === layout?.examTopicId;
+  const outpost = layout?.outposts?.find((site) => site.id === windowId);
+  const papers =
+    outpost && researchMetrics(research, outpost.worldId, outpost.lectureId);
+  const exam = windowId === "$exam" && layout?.gate && world;
+  const canTravelToExam = exam && metrics(exam, progress).percent === 100;
+  const building =
+    topic?.position ?? outpost?.center ?? (exam && layout ? layout.gate : null);
+  const anchor: Point3 | null = building
+    ? [building[0], building[1] + (topic && !examTopic ? 11 : 22), building[2]]
+    : null;
+  const learned =
+    !!topic && topic.level.tasks.every((task) => progress.tasks[task.id]);
   return (
     <div
       className="three-world"
       ref={diagnostics}
+      id={world ? undefined : "study-navigation"}
+      tabIndex={world ? undefined : -1}
+      role={world ? undefined : "navigation"}
+      aria-label={world ? undefined : "Study worlds"}
       data-testid="physical-world"
       data-view-mode={mode}
+      data-animal-kingdom={kingdom || undefined}
+      data-technology-world={technology || undefined}
     >
-      <div className="scene-labels" ref={labels} />
+      <div className="scene-labels" ref={attachLabels} />
+      {windowId && anchor && (
+        <DestinationWindow
+          key={windowId}
+          card={destinationCard}
+          id={windowId}
+          title={topic?.level.title ?? outpost?.title ?? "Final Exam Gate"}
+          caption={
+            topic
+              ? reading ? "Required reading" : assignment ? "Assignment" : `Topic ${String(world ? academicTopicNumber(world, topic.level) : topic.level.order).padStart(2, "0")}`
+              : outpost
+                ? "Research and Quiz Hub"
+                : "Final destination"
+          }
+          detail={
+            papers
+              ? `${papers.done}/${papers.total} reviewed · ${papers.percent.toFixed(0)}%`
+              : exam
+                ? canTravelToExam
+                  ? "Preparation complete"
+                  : "Complete every topic to travel here."
+                : undefined
+          }
+          onClose={() => {
+            clearPreview.current?.();
+            onDestinationPress(null);
+          }}
+          onTravel={topic || outpost ? () => onDestinationPress(windowId) : undefined}
+          reduced={settings.reducedMotion}
+        >
+          {topic ? (
+            <>
+              <button type="button" onClick={() => onOpenTopic(topic.id)}>
+                {reading ? "Open Reading" : assignment ? "Open Assignment" : "Open Topic"}
+              </button>
+              {examTopic && (
+                <button type="button" onClick={onExam}>
+                  Exam Details
+                </button>
+              )}
+              {!assignment && !reading && (
+                <button type="button" onClick={() => onLearned(topic.id, !learned)}>
+                  {learned ? "Mark as Unlearned" : "Mark as Learned"}
+                </button>
+              )}
+              {!reading && topic.level.lectureBlockId && world?.lectureBlocks?.find(b=>b.id===topic.level.lectureBlockId)?.levelIds.filter(id=>!world.levels.find(l=>l.id===id)?.resource).at(-1)===topic.id && <QuizButton id={topic.level.lectureBlockId}/>}
+            </>
+          ) : outpost ? (
+            <>
+            <button type="button" onClick={() => onOutpost(outpost.id)}>
+              Open Research Papers
+            </button>
+            <QuizButton id={outpost.lectureId}/>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={onExam}>
+                Exam Details
+              </button>
+              <button
+                type="button"
+                disabled={!canTravelToExam}
+                onClick={() => onTravel("$exam")}
+              >
+                Travel to Gate
+              </button>
+            </>
+          )}
+        </DestinationWindow>
+      )}
       <SceneLabelRoot.Provider value={labels}>
         <Canvas
           events={preciseEvents}
@@ -219,24 +265,24 @@ export default function GameScene({
             args={[
               art.sky,
               mode === "atlas" || mode === "faculty"
-                ? 6000
+                ? (kingdom ? 460 : 6000)
                 : mode === "territory"
                   ? 1400
-                  : 180,
+                  : (kingdom ? 88 : mode === "explore" && (matrix || cortex) ? 58 : alpine ? 110 : 180),
               mode === "atlas" || mode === "faculty"
-                ? 18000
+                ? (kingdom ? 1450 : 18000)
                 : mode === "territory"
                   ? 4500
-                  : 700,
+                  : (kingdom ? 475 : mode === "explore" && (matrix || cortex) ? 285 : alpine ? 540 : 700),
             ]}
           />
-          <ambientLight intensity={0.6} />
-          <hemisphereLight args={["#d5e5ee", "#4e493c", 1.2]} />
+          <ambientLight intensity={kingdom ? 0.41 : matrix ? .35 : 0.6} />
+          <hemisphereLight args={matrix ? ["#8bffca","#042623",.85] : cortex ? ["#ffe4d5","#9f2153",1.24] : alpine ? ["#d5ecff","#687991",1.12] : kingdom ? ["#d9f0ff", "#63624a", 1.6] : technology ? ["#cedeff", "#53637f", 1.55] : language ? ["#e2f5ee", "#80627c", 1.52] : campus ? ["#e3f3ff", "#7d9184", 1.45] : ["#d5e5ee", "#4e493c", 1.2]} />
           <primitive object={sunTarget} />
           <directionalLight
             target={sunTarget}
             position={[focus[0] - 80, focus[1] + 160, focus[2] + 100]}
-            intensity={3.4}
+            intensity={matrix ? 2 : kingdom || language ? 3.25 : 3.4}
             color={art.sun}
             castShadow={!low}
             shadow-mapSize={[2048, 2048]}
@@ -252,15 +298,17 @@ export default function GameScene({
           <directionalLight
             position={[100, 80, -80]}
             intensity={0.65}
-            color="#bad9f5"
+            color={matrix ? "#22fc86" : cortex ? "#f893cd" : "#bad9f5"}
           />
-          <Sea order={world?.order ?? 1} reduced={settings.reducedMotion} />
+          {artOrder >= 1 && artOrder <= 5 && <WorldAtmosphere order={artOrder} />}
+          {matrix && <CodeSky reduced={settings.reducedMotion} />}
+          {cortex && <NeuralSky low={low} reduced={settings.reducedMotion} />}
+          {!matrix && !cortex && !alpine && <Sea order={artOrder} reduced={settings.reducedMotion} />}
           {world && layout ? (
             <Exploration
               avatarId={avatarId}
               panelsHidden={panelsHidden}
               research={research}
-              onOutpost={onOutpost}
               key={world.id}
               world={world}
               layout={layout}
@@ -269,14 +317,13 @@ export default function GameScene({
               region={region}
               mode={mode}
               focusId={focusId}
+              windowId={windowId}
               travelId={travelId}
               travelKind={travelKind}
               travelCommand={travelCommand}
-              onLevel={onLevel}
-              onLearned={onLearned}
+              onArrive={onArrive}
               onRegion={onRegion}
               onTerritory={onTerritory}
-              onExam={onExam}
               onEditor={onEditor}
               reset={reset}
               tracking={tracking}
@@ -284,15 +331,35 @@ export default function GameScene({
               telemetry={telemetry}
               diagnostics={diagnostics}
             />
-          ) : (
+          ) : labelsReady ? (
             <WorldHub
               key="hub"
               worlds={worlds}
               progress={progress}
+              activeId={lastWorldId}
+              labels={labels}
+              reset={reset}
               onWorld={onWorld}
+            />
+          ) : null}
+          {anchor && building && (
+            <DestinationAnchor
+              key={windowId}
+              card={destinationCard}
+              point={anchor}
+              base={building}
+              avoidPoint={hoveredTopic || hoveredHub ? hover ?? undefined : undefined}
             />
           )}
           <InteractionControls
+            exploreRegion={mode === "explore" ? Math.max(0,region) : undefined}
+            layout={layout}
+            telemetry={telemetry}
+            onDestinationPress={
+              world && layout ? onDestinationPress : undefined
+            }
+            onDestinationHover={world && layout ? setHover : undefined}
+            clearPreview={clearPreview}
             resetKey={`${worldId}:${mode}:${focusId}:${reset}:${panelsHidden}`}
             reduced={settings.reducedMotion}
             overviewExtent={

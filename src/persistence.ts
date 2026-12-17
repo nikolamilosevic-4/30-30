@@ -1,3 +1,4 @@
+import { planSchema } from "./study-plan";
 import { z } from "zod";
 import { gzipSync, gunzipSync, strToU8, strFromU8 } from "fflate";
 import {
@@ -10,18 +11,26 @@ import {
   parseCurriculum,
   worldSchema,
   examSchema,
+  assignmentRouteStop,
   type Curriculum,
   type SaveData,
   type World,
 } from "./domain";
 export const STORAGE_KEY = "mindquest.save.v1";
 export const progressSchema = z.object({
+  study: planSchema.optional(),
+  quizzes: z.record(z.string(), z.object({
+    attempts: z.number().int().positive(), latest: z.number().int().nonnegative(),
+    best: z.number().int().nonnegative(), total: z.number().int().positive(), at: z.string(),
+  }).refine(r => r.latest <= r.best && r.best <= r.total)).optional(),
+  readingScopes: z.record(z.string(), z.boolean()).optional(),
   tasks: z.record(z.string(), z.boolean()),
   registered: z.record(z.string(), z.boolean()),
   exams: z.record(z.string(), z.enum(["pending", "taken", "passed"])),
   dateOverrides: z.record(z.string(), examSchema),
 });
 export const settingsSchema = z.object({
+  dockCollapsed:z.boolean().optional(),
   topicPanel: z
     .object({
       left: z.number().finite().nonnegative(),
@@ -30,7 +39,7 @@ export const settingsSchema = z.object({
       height: z.number().finite().positive(),
     })
     .optional(),
-  quality: z.enum(["low", "high"]),
+  quality: z.enum(["low", "high"]).default("high"),
   reducedMotion: z.boolean(),
   listMode: z.boolean(),
 });
@@ -168,6 +177,13 @@ export function reconcileSource(saved: SaveData, source: Curriculum): SaveData {
   ) as Curriculum;
   // Pending/ready and order are derived from the merged local tree.
   raw.worlds.forEach((w) => {
+    // Keep newly imported activities beside their lesson in an existing local course.
+    for (const activity of w.levels.filter(assignmentRouteStop)) {
+      const after = assignmentRouteStop(activity)!.afterLevelId;
+      if (!w.levels.some((level) => level.id === after)) continue;
+      w.levels.splice(w.levels.indexOf(activity), 1);
+      w.levels.splice(w.levels.findIndex((level) => level.id === after) + 1, 0, activity);
+    }
     w.levels.forEach((l, i) => {
       l.order = i + 1;
     });
@@ -217,7 +233,7 @@ export function persist(storage: Pick<Storage, "setItem">, save: SaveData) {
         savedAt: new Date().toISOString(),
       }),
     ),
-    { level: 1 },
+    { level: 6 },
   );
   let binary = "";
   for (let i = 0; i < bytes.length; i += 8192)

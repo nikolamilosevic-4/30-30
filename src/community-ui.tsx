@@ -9,7 +9,6 @@ import {
 import { avatarPortrait } from "./avatars";
 import { readableError } from "./domain";
 import {
-  COMMUNITY_CATEGORIES,
   type CommunityGateway,
   type CommunitySession,
   type CommunityPost,
@@ -68,6 +67,9 @@ export function CommunityBoard({
     [replying, setReplying] = useState<string | null>(null),
     [editing, setEditing] = useState<string | null>(null),
     [deleting, setDeleting] = useState<string | null>(null);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [more, setMore] = useState(false);
+  const paging = useRef(false);
   const submitting = useRef(false),
     reader = actorId || "visitor";
   useEffect(() => {
@@ -77,6 +79,16 @@ export function CommunityBoard({
     let active = true;
     const load = async () => {
       try {
+        if (gateway.board) {
+          const page = await gateway.board(open, reader);
+          if (active) {
+            setPosts(page.posts);
+            setSeen(page.seen);
+            setUnreadCount(page.unread);
+            setMore(page.more);
+          }
+          return;
+        }
         const [items, read] = await Promise.all([
           gateway.list(),
           gateway.readThrough(reader),
@@ -100,7 +112,32 @@ export function CommunityBoard({
       unsubscribe();
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [gateway, reader]);
+  }, [gateway, reader, open]);
+  const feed = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = feed.current;
+    const last = node?.lastElementChild;
+    if (!node || !last || !open || !more || !gateway.board) return;
+    let active = true;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting || paging.current || !active) return;
+      paging.current = true;
+      void gateway.board!(true, reader, true)
+        .then(page => {
+          if (active) {
+            setPosts(page.posts);
+            setMore(page.more);
+          }
+        })
+        .catch(e => { if (active) setError(readableError(e)); })
+        .finally(() => { paging.current = false; });
+    }, { root: node, rootMargin: "200px" });
+    observer.observe(last);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [open, posts, more, gateway, reader]);
   useEffect(() => {
     let active = true;
     setSession(null);
@@ -157,7 +194,7 @@ export function CommunityBoard({
     },
     [gateway, previewOnly],
   );
-  const unread = posts.filter(
+  const unread = gateway.board ? unreadCount : posts.filter(
     (p) => !p.deleted && p.sequence > seen && p.author.id !== actorId,
   ).length;
   const roots = posts.filter(
@@ -376,7 +413,7 @@ export function CommunityBoard({
               {error}
             </p>
           )}
-          <div className="community-posts" aria-label="Community messages">
+          <div ref={feed} className="community-posts" aria-label="Community messages">
             {roots.map((p) => message(p))}
             {!roots.length && (
               <p className="community-empty">
@@ -413,7 +450,6 @@ function MessageComposer({
   ) => Promise<boolean>;
 }) {
   const [body, setBody] = useState(initialBody),
-    [category, setCategory] = useState(initialCategory),
     operation = useRef(crypto.randomUUID());
   return (
     <form
@@ -421,7 +457,7 @@ function MessageComposer({
       onSubmit={async (e) => {
         e.preventDefault();
         if (disabled || !body.trim()) return;
-        if (await onSubmit(body, category, operation.current)) {
+        if (await onSubmit(body, initialCategory, operation.current)) {
           setBody("");
           operation.current = crypto.randomUUID();
         }
@@ -436,20 +472,6 @@ function MessageComposer({
         onChange={(e) => setBody(e.target.value)}
       />
       <div>
-        <label>
-          Category
-          <select
-            aria-label={`${label} category`}
-            value={category}
-            onChange={(e) =>
-              setCategory(e.target.value as CommunityPost["category"])
-            }
-          >
-            {COMMUNITY_CATEGORIES.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
-        </label>
         <span className="composer-buttons">
           {onCancel && (
             <button type="button" onClick={onCancel}>

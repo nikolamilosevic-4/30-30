@@ -1,33 +1,37 @@
-import { useContext, useMemo, useState } from "react";
+import {
+  useContext,
+  useMemo,
+  useState,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+} from "react";
 import { ArrowLeft, ArrowUpRight, Library, MapPin, Search } from "lucide-react";
-import { Modal, ProgressBar } from "./components";
-import type { Curriculum } from "./domain";
-import { readableError } from "./domain";
-import { ResearchFilesContext, attachPDF, downloadPDF } from "./research-files";
+import { Modal, pdfPageReference, ProgressBar } from "./components";
+import { academicTopicNumber, readableError, type Curriculum } from "./domain";
+import { ResearchFilesContext, downloadPDF } from "./research-files";
 import { FindPublication } from "./publication-menu";
 import { openPublication } from "./publication-links";
+import { LessonHub, ReadingAccess } from "./lesson-library";
+import {
+  archiveEntries,
+  canMark,
+  matches,
+  personalNotes,
+  setPaperReview,
+  updateNotes,
+  type Entry,
+  type JournalField,
+} from "./archive-model";
 import {
   canonicalId,
-  canReviewPaper,
   doiLink,
-  mergeResearch,
-  noteFields,
   researchItems,
   researchMetrics,
-  reviewed,
   reviewRecord,
-  reviewStates,
   safeArticleUrl,
-  splitReference,
-  stateLabels,
-  unlinkResearch,
-  updateResearch,
-  type ResearchItem,
-  type ResearchRecord,
   type ResearchState,
-  type ReviewState,
 } from "./research";
-
 export type ResearchChange = (
   change: (state: ResearchState) => ResearchState,
 ) => void;
@@ -84,21 +88,25 @@ export function RelatedResearch({
   state,
   levelId,
   onOpen,
+  papers,
 }: {
   state: ResearchState;
   levelId: string;
   onOpen: (id: string) => void;
+  papers?: { id: string; filename?: string }[];
 }) {
-  const items = useMemo(
-    () =>
-      researchItems(state).filter((i) => i.linkedLevelIds.includes(levelId)),
-    [state, levelId],
-  );
+  const items = useMemo(() => {
+    const all = researchItems(state);
+    if (!papers) return all.filter((i) => i.linkedLevelIds.includes(levelId));
+    const ids = [...new Set(papers.map((p) => canonicalId(state, p.id)))];
+    return ids.flatMap((id) => all.filter((item) => item.id === id));
+  }, [state, levelId, papers]);
   if (!items.length) return null;
   return (
     <section className="related-research">
       <h3>
-        <Library size={18} /> Related Research <small>{items.length}</small>
+        <Library size={18} /> {papers ? "Research papers" : "Related Research"}{" "}
+        <small>{items.length}</small>
       </h3>
       {items.map((item) => (
         <button
@@ -110,35 +118,38 @@ export function RelatedResearch({
           <strong>
             {reviewRecord(state, item.id).citation || item.displayCitation}
           </strong>
-          <span
-            className={`review-status ${reviewRecord(state, item.id).state}`}
-          >
-            {stateLabels[reviewRecord(state, item.id).state]}
-          </span>
           <small>
-            {state.catalog.references
-              .filter((r) => item.referenceIds.includes(r.id))
-              .flatMap((r) =>
-                r.slideMappings
-                  .filter((m) => m.levelIds.includes(levelId))
-                  .map((m) => `${r.source.filename} · slide ${m.slide}`),
-              )
-              .join(" · ")}
+            {papers
+              ? papers.find((p) => canonicalId(state, p.id) === item.id)
+                  ?.filename
+              : state.catalog.references
+                  .filter((r) => item.referenceIds.includes(r.id))
+                  .flatMap((r) =>
+                    r.slideMappings
+                      .filter((m) => m.levelIds.includes(levelId))
+                      .map(
+                        (m) =>
+                          `${r.source.filename} · ${
+                            m.pdfPages
+                              ? pdfPageReference(m.pdfPages)
+                              : `slide ${m.slideLabel ?? m.slide}${m.mergedPdfPage ? ` · merged PDF p. ${m.mergedPdfPage}` : ""}`
+                          }`,
+                      ),
+                  )
+                  .join(" · ")}
           </small>
         </button>
       ))}
     </section>
   );
 }
-export function ResearchArchive({
-  state,
-  curriculum,
-  scope,
-  subjectIds,
-  onChange,
-  onNavigate,
-  onClose,
-}: {
+const introduction =
+  "Find required exam readings, optional papers for further study, and research cited in your professors’ lecture slides across all your courses.";
+type Saved = {
+  saveStatus?: "saving" | "saved" | "error";
+  savedRecords?: ResearchState["records"];
+};
+type Props = Saved & {
   state: ResearchState;
   curriculum: Curriculum;
   scope: ArchiveScope;
@@ -146,108 +157,95 @@ export function ResearchArchive({
   onChange: ResearchChange;
   onNavigate: (worldId: string, id: string) => void;
   onClose: () => void;
+};
+
+function Associations({
+  entry,
+  detail = false,
+}: {
+  entry: Entry;
+  detail?: boolean;
 }) {
+  return (
+    <>
+      {entry.courses.map((course) => {
+        const ranges = course.lessons.map((l) => l.range);
+        return (
+          <span className="archive-course" key={course.id}>
+            {course.title}
+            {!!course.lessons.length && (
+              <small>
+                {!detail && ranges.every(Boolean)
+                  ? (ranges.length > 1 || ranges[0].includes("–")
+                      ? "Lectures "
+                      : "Lecture ") + ranges.join(" · ")
+                  : course.lessons
+                      .map((l) =>
+                        l.range && !/^Lectures?\s/i.test(l.title)
+                          ? l.range + " · " + l.title
+                          : l.title,
+                      )
+                      .join(" / ")}
+              </small>
+            )}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+function citation(entry: Entry, state: ResearchState) {
+  return (
+    entry.ids.map((id) => state.records[id]?.citation).find(Boolean) ||
+    entry.cards[0]?.displayCitation ||
+    entry.works[0]?.title
+  );
+}
+export function ResearchArchive(props: Props) {
+  const { state, curriculum, scope, subjectIds, onNavigate, onClose } = props;
   const [subject, setSubject] = useState(scope.worldId ?? ""),
     [lecture, setLecture] = useState(scope.lectureId ?? ""),
     [query, setQuery] = useState(""),
-    [status, setStatus] = useState("all"),
-    [selected, setSelected] = useState(scope.itemId ?? ""),
-    [collection, setCollection] = useState("all");
-  const items = useMemo(
-    () =>
-      researchItems(state).filter(
-        (i) => !subjectIds || subjectIds.includes(i.worldId),
-      ),
-    [state, subjectIds],
+    [selected, select] = useState(scope.itemId ?? "");
+  const entries = useMemo(
+    () => archiveEntries(state, curriculum, subjectIds),
+    [state.catalog, state.aliases, state.splits, curriculum, subjectIds],
   );
-  const active = items.find((i) => i.id === canonicalId(state, selected));
-  const lectures = state.catalog.lectureBlocks.filter(
-    (l) =>
-      (!subjectIds || subjectIds.includes(l.worldId)) &&
-      (!subject || l.worldId === subject) &&
-      l.outpostId,
+  const active = entries.find(
+    (e) => e.key === selected || e.ids.includes(canonicalId(state, selected)),
   );
-  const results = items
-    .filter((i) => {
-      const r = reviewRecord(state, i.id),
-        refs = state.catalog.references.filter((x) =>
-          i.referenceIds.includes(x.id),
-        );
-      const text = [
-        i.displayCitation,
-        i.titleAsIndexed,
-        i.documentType,
-        i.researchFocusAsIndexed,
-        r.citation,
-        r.authors,
-        r.year,
-        r.paperTitle,
-        r.articleUrl,
-        ...Object.values(r.notes),
-        ...refs.map((x) => x.rawCitation),
-        ...refs.map((x) => x.source.filename),
-        ...i.lectureBlockIds.map(
-          (id) =>
-            state.catalog.lectureBlocks.find((l) => l.lectureBlockId === id)
-              ?.title,
-        ),
-      ]
-        .join(" ")
-        .toLocaleLowerCase();
-      return (
-        (!subject || i.worldId === subject) &&
-        (!lecture || i.lectureBlockIds.includes(lecture)) &&
-        (status === "all" || r.state === status) &&
-        (!query || text.includes(query.toLocaleLowerCase())) &&
-        (collection !== "unfinished" || !reviewed(r.state)) &&
-        (collection !== "recent" || reviewed(r.state)) &&
-        (collection !== "notes" || Object.values(r.notes).some(Boolean)) &&
-        (collection !== "links" || !!r.articleUrl || !!r.attachmentIds.length)
-      );
-    })
-    .sort((a, b) =>
-      collection === "recent"
-        ? reviewRecord(state, b.id).reviewedAt.localeCompare(
-            reviewRecord(state, a.id).reviewedAt,
-          )
-        : 0,
+  const lectures = useMemo(() => {
+    const list = new Map<string, string>();
+    for (const e of entries)
+      for (const c of e.courses)
+        if (!subject || c.id === subject)
+          for (const l of c.lessons) list.set(l.id, l.title);
+    const order = curriculum.worlds.flatMap(
+      (w) => w.lectureBlocks?.map((l) => l.id) ?? [],
     );
+    return Array.from(list).sort(
+      (a, b) => order.indexOf(a[0]) - order.indexOf(b[0]),
+    );
+  }, [entries, subject, curriculum]);
   const location = state.catalog.lectureBlocks.find(
     (l) => l.lectureBlockId === lecture,
   );
+  const results = useMemo(
+    () => entries.filter((e) => matches(e, state, subject, lecture, query)),
+    [entries, subject, lecture, query, state],
+  );
+  const focus = useRef<HTMLButtonElement>(null);
   return (
-    <Modal
-      title="Research Archive"
-
-      onClose={onClose}
-      wide
-    >
-      <div className={`research-archive ${active ? "has-card" : ""}`}>
+    <Modal title="Research Archive" onClose={onClose} wide>
+      <div className={"research-archive" + (active ? " has-card" : "")}>
         <aside className="archive-browser">
-          <div className="archive-intro">
-            {location && <h3>{location.title}</h3>}
-            <ResearchProgress
-              state={state}
-              subjectIds={subjectIds}
-              worldId={subject || undefined}
-              lectureId={lecture || undefined}
-            />
-            {location?.outpostId && (
-              <button
-                className="button"
-                onClick={() =>
-                  onNavigate(location.worldId, location.outpostId!)
-                }
-              >
-                <MapPin size={15} /> Visit Research Papers
-              </button>
-            )}
-          </div>
+          <p className="archive-mobile-intro">{introduction}</p>
           <label className="archive-search">
             <Search size={16} />
             <input
               aria-label="Search research"
-              placeholder="Author, year, citation, lecture, notes…"
+              placeholder="Title, author, year, lecture, notes…"
+              type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -261,6 +259,7 @@ export function ResearchArchive({
                 onChange={(e) => {
                   setSubject(e.target.value);
                   setLecture("");
+                  select("");
                 }}
               >
                 <option value="">All courses</option>
@@ -278,75 +277,53 @@ export function ResearchArchive({
               <select
                 aria-label="Research lecture"
                 value={lecture}
-                onChange={(e) => setLecture(e.target.value)}
+                onChange={(e) => {
+                  setLecture(e.target.value);
+                  select("");
+                }}
               >
                 <option value="">All lectures</option>
-                {lectures.map((l) => (
-                  <option key={l.lectureBlockId} value={l.lectureBlockId}>
-                    {l.title}
+                {lectures.map(([id, title]) => (
+                  <option key={id} value={id}>
+                    {title}
                   </option>
                 ))}
               </select>
             </label>
-            <label>
-              Review status
-              <select
-                aria-label="Research status filter"
-                value={status}
-                onChange={(e) => setStatus(e.target.value)}
-              >
-                <option value="all">All states</option>
-                {reviewStates.map((s) => (
-                  <option key={s} value={s}>
-                    {stateLabels[s]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Collection
-              <select
-                aria-label="Research collection"
-                value={collection}
-                onChange={(e) => setCollection(e.target.value)}
-              >
-                <option value="all">All research</option>
-                <option value="recent">Recently reviewed</option>
-                <option value="unfinished">Unfinished research</option>
-                <option value="notes">With journal notes</option>
-                <option value="links">Saved articles & PDFs</option>
-              </select>
-            </label>
           </div>
-          <div className="archive-result-count" role="status">
-            {results.length} review cards
-          </div>
-          <div className="archive-results">
-            {results.map((i) => (
-              <button
-                key={i.id}
-                data-review-id={i.id}
-                className={`archive-result ${active?.id === i.id ? "selected" : ""}`}
-                onClick={() => setSelected(i.id)}
-              >
-                <span
-                  className={`review-status ${reviewRecord(state, i.id).state}`}
+          {lecture && (
+            <div className="archive-intro">
+              <h3>
+                {location?.title ??
+                  lectures.find(([id]) => id === lecture)?.[1]}
+              </h3>
+              <LessonHub key={lecture} id={lecture} select={select} />
+              {location?.outpostId && (
+                <button
+                  className="button"
+                  onClick={() =>
+                    onNavigate(location.worldId, location.outpostId!)
+                  }
                 >
-                  {stateLabels[reviewRecord(state, i.id).state]}
-                </span>
-                <strong>
-                  {reviewRecord(state, i.id).citation || i.displayCitation}
-                </strong>
-                <small>
-                  {i.lectureBlockIds
-                    .map(
-                      (id) =>
-                        state.catalog.lectureBlocks.find(
-                          (l) => l.lectureBlockId === id,
-                        )?.title,
-                    )
-                    .join(" · ")}
-                </small>
+                  <MapPin size={15} /> Visit Research and Quiz Hub
+                </button>
+              )}
+            </div>
+          )}
+          <div className="archive-results">
+            {results.map((e) => (
+              <button
+                key={e.key}
+                data-review-id={e.id}
+                aria-pressed={active === e}
+                className={"archive-result" + (active === e ? " selected" : "")}
+                onClick={(event) => {
+                  focus.current = event.currentTarget;
+                  select(e.key);
+                }}
+              >
+                <strong>{citation(e, state)}</strong>
+                <Associations entry={e} />
               </button>
             ))}
             {!results.length && (
@@ -356,573 +333,349 @@ export function ResearchArchive({
         </aside>
         {active ? (
           <ResearchCard
-            key={active.id}
-            item={active}
-            state={state}
-            curriculum={curriculum}
-            onChange={onChange}
-            onNavigate={onNavigate}
-            onBack={() => setSelected("")}
+            key={active.key}
+            {...props}
+            entry={active}
+            back={() => {
+              select("");
+              requestAnimationFrame(() =>
+                focus.current?.focus({ preventScroll: true }),
+              );
+            }}
           />
         ) : (
           <div className="archive-empty">
             <h3>Research Archive</h3>
-            <p>
-              Browse, review and track research papers and citations across your
-              courses.
-            </p>
+            <p>{introduction}</p>
           </div>
         )}
       </div>
     </Modal>
   );
 }
-function ResearchCard({
-  item,
+
+const journalFields = [
+  ["researchQuestion", "Research question", "What did the authors want to find out?"],
+  ["method", "Methodology", "Who or what did they study, and what did they measure or compare?"],
+  ["keyFinding", "Results", "What was the main finding? Include a key number or difference if it helps."],
+  ["personalNotes", "Notes", "What do you think the finding means? What questions do you still have?"],
+] as const;
+
+function Notes({
   state,
-  curriculum,
+  entry,
   onChange,
-  onNavigate,
-  onBack,
-}: {
-  item: ResearchItem;
-  state: ResearchState;
-  curriculum: Curriculum;
-  onChange: ResearchChange;
-  onNavigate: (w: string, id: string) => void;
-  onBack: () => void;
-}) {
-  const files = useContext(ResearchFilesContext);
-  const r = reviewRecord(state, item.id),
-    world = curriculum.worlds.find((w) => w.id === item.worldId)!;
-  const refs = state.catalog.references.filter((ref) =>
-    item.referenceIds.includes(ref.id),
-  );
-  const [error, setError] = useState(""),
-    [mergeTarget, setMergeTarget] = useState(""),
-    [evidence, setEvidence] = useState(""),
-    [busy, setBusy] = useState(false);
-  const change = (patch: Partial<ResearchRecord>) => {
-    try {
-      updateResearch(state, item.id, patch);
-      onChange((s) => updateResearch(s, item.id, patch));
-      setError("");
-    } catch (e) {
-      setError(readableError(e));
-    }
-  };
-  const url = safeArticleUrl(r.articleUrl),
-    doi = doiLink(r.doi);
+  saveStatus,
+  savedRecords,
+}: Props & { entry: Entry }) {
+  const [draft, setDraft] = useState<{ field: JournalField; text: string } | null>(null);
+  const journal = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const section = journal.current!;
+    const size = () => {
+      for (const box of section.querySelectorAll("textarea")) {
+        box.style.height = "auto";
+        box.style.height = (box.scrollHeight + 2) + "px";
+      }
+    };
+    size();
+    let width = section.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (width !== section.clientWidth) {
+        width = section.clientWidth;
+        size();
+      }
+    });
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, [draft, state.records]);
+  const pending = useRef<null | (() => void)>(null);
+  function flush() {
+    const write = pending.current;
+    pending.current = null;
+    write?.();
+  }
+  // Keep typing local. Flush synchronously on blur, card switch or dismissal,
+  // including when a touch or keyboard action removes the focused textarea.
+  useLayoutEffect(() => () => flush(), []);
+  useEffect(() => {
+    if (draft === null) return;
+    const timer = setTimeout(flush, 400);
+    const hide = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    const warn = (e: BeforeUnloadEvent) => {
+      if (pending.current) {
+        flush();
+        e.preventDefault();
+      }
+    };
+    document.addEventListener("visibilitychange", hide, true);
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", hide, true);
+      window.removeEventListener("beforeunload", warn);
+    };
+  }, [draft]);
+  const saved =
+    !!savedRecords &&
+    entry.ids.every((id) =>
+      journalFields.every(([key]) =>
+        (savedRecords[id]?.notes[key] ?? "") === (state.records[id]?.notes[key] ?? ""),
+      ),
+    );
+  const [edited, edit] = useState(false);
+  const hasNotes = journalFields.some(([key]) => personalNotes(state, entry, key));
   return (
-    <article className="research-card" data-review-id={item.id}>
-      <button className="text-button archive-back" onClick={onBack}>
+    <section className="research-journal" ref={journal}>
+      {journalFields.map(([field, label, placeholder], i) => (
+        <label key={field}>
+          <span className="research-section-title">
+            {label}
+            {i === 0 && (
+              <small role="status">
+                {saveStatus === "error"
+                  ? "Not saved"
+                  : draft !== null || saveStatus === "saving" || !saved
+                    ? "Saving…"
+                    : hasNotes || edited ? "Saved" : ""}
+              </small>
+            )}
+          </span>
+          <textarea
+            rows={2}
+            aria-label={label}
+            placeholder={placeholder}
+            value={draft?.field === field ? draft.text : personalNotes(state, entry, field)}
+            onBlur={flush}
+            onChange={(event) => {
+              const text = event.target.value;
+              if (draft && draft.field !== field) flush();
+              setDraft({ field, text });
+              edit(true);
+              pending.current = () => {
+                onChange((s) => updateNotes(s, entry, text, field));
+                setDraft(null);
+              };
+            }}
+          />
+        </label>
+      ))}
+    </section>
+  );
+}
+
+function ResearchCard(props: Props & { entry: Entry; back: () => void }) {
+  const { entry: e, state, curriculum, back, onNavigate, onChange } = props;
+  const files = useContext(ResearchFilesContext),
+    [error, fail] = useState("");
+  const article = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (window.matchMedia("(max-width:700px)").matches)
+      article.current?.focus({ preventScroll: true });
+  }, []);
+  const records = e.ids.map((id) => reviewRecord(state, id));
+  const r = records[0],
+    item = e.cards[0],
+    work = e.works[0];
+  const refs = state.catalog.references.filter((ref) =>
+    e.cards.some((c) => c.referenceIds.includes(ref.id)),
+  );
+  const title = r.paperTitle || work?.title || item?.titleAsIndexed;
+  const reference = citation(e, state);
+  const authors = r.authors || work?.authors || item?.authorsAsIndexed;
+  const year = r.year || work?.year || item?.yearAsIndexed;
+  const links = new Map<string, string>();
+  for (const w of e.works) {
+    const url = safeArticleUrl(w.authority ?? "");
+    if (url)
+      links.set(
+        url,
+        url.startsWith("https://pubmed.ncbi.nlm.nih.gov/")
+          ? "PubMed"
+          : "Publication record",
+      );
+    const doi = doiLink(w.doi ?? "");
+    if (doi) links.set(doi, "Open DOI");
+  }
+  for (const rec of records) {
+    const url = safeArticleUrl(rec.articleUrl);
+    if (url) links.set(url, "Saved article");
+  }
+  const readings = e.works.filter(
+    (w, i, all) =>
+      w.reading && all.findIndex((x) => x.reading === w.reading) === i,
+  );
+  const attachments = [...new Set(records.flatMap((rec) => rec.attachmentIds))];
+  const checked = records.some((rec) => rec.state === "reviewed_paper");
+  const eligible = e.ids.some((id) => canMark(state, e, id));
+  const tags = new Set<string>();
+  for (const w of e.works) {
+    if (w.status === "required") tags.add("Required reading");
+    if (w.status === "optional") tags.add("Optional reading");
+    if (w.cited) tags.add("Cited in slides");
+  }
+  if (!tags.size && refs.some((ref) => ref.slideMappings.length))
+    tags.add("Cited in slides");
+  if (!tags.size && item?.sourceCategory) tags.add(item.sourceCategory);
+  const topics = new Set([
+    ...e.cards.flatMap((c) => [
+      ...c.linkedLevelIds,
+      ...(c.resourceLevelIds ?? []),
+    ]),
+    ...e.works.flatMap((w) => w.topics),
+  ]);
+  return (
+    <article
+      className="research-card"
+      data-review-id={e.id}
+      ref={article}
+      tabIndex={-1}
+    >
+      <button className="text-button archive-back" onClick={back}>
         <ArrowLeft size={16} /> Back to collection
       </button>
-      <span className="eyebrow">RESEARCH JOURNAL · {world.title}</span>
-      <h3 className="citation-title">{r.citation || item.displayCitation}</h3>
-      {(r.paperTitle || item.titleAsIndexed) && (
-        <h4 className="publication-title">
-          {r.paperTitle || item.titleAsIndexed}
-        </h4>
+      <h3 className="citation-title">{title || reference}</h3>
+      {title && reference !== title && (
+        <p className="original-citation">{reference}</p>
       )}
-      {item.titleAsIndexed && (
+      {authors && (
         <p className="publication-byline">
-          Authors & year as cited:{" "}
-          {r.authors ||
-            item.displayCitation.replace(/\s*\(\d{4}[a-z]?\).*$/, "")}{" "}
-          ·{" "}
-          {r.year ||
-            item.displayCitation.match(/\((\d{4}[a-z]?)\)/)?.[1] ||
-            "Year not specified"}
+          {authors}
+          {year && !authors.includes(year) ? " · " + year : ""}
         </p>
       )}
-      {r.citation && (
-        <p className="original-citation">
-          Indexed citation: {item.displayCitation}
-        </p>
+      {item?.publicationAsSupplied && (
+        <p className="publication-byline">{item.publicationAsSupplied}</p>
       )}
+      <Associations entry={e} detail />
       <div className="research-tags">
-        <span>
-          {(
-            r.referenceType ||
-            item.documentType ||
-            item.entryTypes.join(" · ")
-          ).replaceAll("_", " ")}
-        </span>
-        <span>{r.verification.replaceAll("_", " ")}</span>
-        <span>
-          {item.referenceIds.length} source{" "}
-          {item.referenceIds.length === 1 ? "entry" : "entries"}
-        </span>
+        {[...tags].map((t) => (
+          <span key={t}>{t}</span>
+        ))}
       </div>
       <div className="research-links">
-        <FindPublication item={item} record={r} references={refs} />
-        {url && (
-          <button
-            type="button"
-            className="text-button saved-article"
-            onClick={(e) => openPublication(url, e.nativeEvent)}
-            title="Open in a new tab"
-          >
-            Saved article <ArrowUpRight size={14} />
-          </button>
-        )}
-      </div>
-      {item.researchFocusAsIndexed && (
-        <section
-          className="indexed-finding"
-          aria-label="Supplied publication metadata"
-        >
-          <h4>Research focus / finding · supplied index</h4>
-          <p>{item.researchFocusAsIndexed}</p>
-          <small>
-            Source-supplied information, not independently verified. Your
-            personal journal is below.
-          </small>
-          {item.doiAsPrinted && (
-            <p className="doi-as-printed">
-              DOI as printed: {item.doiAsPrinted} · source supplied, unverified
-            </p>
-          )}
-          {item.qualifiedIdentification && (
-            <p className="attribution-uncertainty">
-              Qualified identification · the index does not establish a
-              definitive source.
-            </p>
-          )}
-          {item.attributionNote && (
-            <p className="attribution-uncertainty">{item.attributionNote}</p>
-          )}
-          <dl className="attribution-legend">
-            {[
-              ...new Set(
-                refs.map((ref) => ref.source.attributionStatus).filter(Boolean),
-              ),
-            ].map((code) => (
-              <div key={code}>
-                <dt>{code}</dt>
-                <dd>{state.catalog.attributionStatusLegend?.[code!]}</dd>
-              </div>
-            ))}
-          </dl>
-          <small>
-            Attribution classifications describe the source relationship, not
-            bibliographic verification.
-          </small>
-        </section>
-      )}
-      <section className="review-controls">
-        <label>
-          Review state
-          <select
-            aria-label="Review state"
-            value={r.state}
-            onChange={(e) => change({ state: e.target.value as ReviewState })}
-          >
-            {reviewStates.map((s) => (
-              <option
-                key={s}
-                value={s}
-                disabled={s === "reviewed_paper" && !canReviewPaper(item, r)}
-              >
-                {stateLabels[s]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="paper-confirmation">
-          <input
-            type="checkbox"
-            checked={r.paperAccessConfirmed}
-            onChange={(e) =>
-              change({
-                paperAccessConfirmed: e.target.checked,
-                ...(!e.target.checked && r.state === "reviewed_paper"
-                  ? { state: "in_progress" as const }
-                  : {}),
-              })
+        {readings.map((w, i) => (
+          <ReadingAccess
+            key={w.lesson + w.id}
+            work={w}
+            label={
+              readings.length > 1 ? "Open reading " + (i + 1) : "Open reading"
             }
-          />{" "}
-          I accessed and reviewed the paper itself.
-        </label>
-        <p>
-          “Paper reviewed” records reading the paper. “Lecture context reviewed”
-          records reviewing its use in the slides. Both count toward research
-          progress. For incomplete or unpublished references, add an identified
-          source before selecting paper review.
-        </p>
-        <span className={`review-status ${r.state}`} role="status">
-          {stateLabels[r.state]} ·{" "}
-          {reviewed(r.state)
-            ? "Counts toward research progress"
-            : "Not yet counted"}
-        </span>
-      </section>
+          />
+        ))}
+        {attachments.map((id, i) => (
+          <button
+            key={id}
+            className="button"
+            onClick={() =>
+              void downloadPDF(id, files).catch((err) =>
+                fail(readableError(err)),
+              )
+            }
+          >
+            Download PDF{attachments.length > 1 ? " " + (i + 1) : ""}
+          </button>
+        ))}
+        {[...links].map(([url, label]) => (
+          <button
+            className="text-button saved-article"
+            type="button"
+            key={url}
+            onClick={(event) => openPublication(url, event.nativeEvent)}
+          >
+            {label} <ArrowUpRight size={14} />
+          </button>
+        ))}
+        <FindPublication
+          item={{
+            ...item,
+            displayCitation: reference,
+            titleAsIndexed: title,
+            authorsAsIndexed: authors,
+            yearAsIndexed: year,
+          }}
+          record={r}
+          references={refs}
+        />
+      </div>
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-      <section className="research-journal">
-        <div className="research-section-title">
-          <h4>Field notes</h4>
-          <small>Autosave enabled</small>
-        </div>
-        {Object.entries(noteFields).map(([key, label]) => (
-          <label key={key}>
-            {label}
-            <textarea
-              aria-label={label}
-              rows={key === "personalNotes" ? 4 : 3}
-              value={r.notes[key as keyof typeof noteFields]}
-              onChange={(e) =>
-                change({ notes: { ...r.notes, [key]: e.target.value } })
-              }
-              placeholder="Your observations…"
-            />
-          </label>
-        ))}
-      </section>
-      {item.sourceRecordId && (
-        <details className="research-details original-bibliography">
-          <summary>Original consolidated bibliography record</summary>
-          {state.catalog.sourceRecords
-            ?.filter((s) => refs.some((ref) => ref.sourceRecordId === s.id))
-            .map((s) => (
-              <pre key={s.id} data-bibliography-id={s.id}>
-                {s.rawBibliographyRecord}
-              </pre>
-            ))}
-        </details>
-      )}
-      <details className="research-details" open>
-        <summary>
-          Lecture sources & slide occurrences{" "}
-          <span>{refs.reduce((n, x) => n + x.slideMappings.length, 0)}</span>
-        </summary>
-        {refs.map((ref) => (
-          <section
-            className="source-record"
-            key={ref.id}
-            data-source-id={ref.id}
-          >
-            <small>
-              ORIGINAL INDEX ENTRY {ref.indexEntryNumber} · PAGE{" "}
-              {ref.source.indexPdfPage}
-            </small>
-            <blockquote>{ref.rawCitation}</blockquote>
-            <strong>
-              {
-                state.catalog.lectureBlocks.find(
-                  (l) => l.lectureBlockId === ref.source.lectureBlockId,
-                )?.title
-              }
-            </strong>
-            <p className="source-filename">{ref.source.filename}</p>
-            <p>
-              Slides {ref.source.slides.join(", ")} ·{" "}
-              {ref.entryType.replaceAll("_", " ")} ·{" "}
-              {ref.bibliographicVerification.replaceAll("_", " ")}
-            </p>
-            {ref.source.annotation && <p>{ref.source.annotation}</p>}
-            <button
-              className="text-button"
-              onClick={() =>
-                onNavigate(
-                  item.worldId,
-                  `${ref.source.lectureBlockId}-research-outpost`,
-                )
-              }
-            >
-              <MapPin size={14} /> Show Research Papers in 3D
-            </button>
-            <details>
-              <summary>Slide-to-topic mappings</summary>
-              {ref.slideMappings.map((m, i) => (
-                <div className="slide-mapping" key={i} data-slide={m.slide}>
-                  <b>Slide {m.slide}</b>
-                  {m.levelIds.map((id) => {
-                    const level = world.levels.find((l) => l.id === id);
-                    return (
-                      <button
-                        key={id}
-                        className="text-button"
-                        disabled={!level}
-                        onClick={() => onNavigate(item.worldId, id)}
-                      >
-                        Topic {level?.order} · {level?.title ?? id}
-                      </button>
-                    );
-                  })}
-                  {m.note && <p>{m.note}</p>}
-                  <small>
-                    Candidate subtopic context links, not proven claim-level
-                    citations:
-                  </small>
-                  {m.candidateTaskIds.map((id) => (
-                    <p key={id}>
-                      {world.levels
-                        .flatMap((l) => l.tasks)
-                        .find((t) => t.id === id)?.title ?? id}
-                    </p>
-                  ))}
-                </div>
-              ))}
-            </details>
-          </section>
-        ))}
-      </details>
-      <section className="research-destinations">
-        <h4>Linked topics</h4>
-        {item.linkedLevelIds.map((id) => {
-          const level = world.levels.find((l) => l.id === id);
-          return (
-            <button
-              key={id}
-              className="related-card"
-              disabled={!level}
-              onClick={() => onNavigate(item.worldId, id)}
-            >
-              <MapPin size={15} />
-              <span>
-                {level?.order}. {level?.title ?? id}
-              </span>
-            </button>
-          );
-        })}
-      </section>
-      <details className="research-details">
-        <summary>Correct metadata & attach a source</summary>
-        <p className="muted">
-          Your corrections are stored alongside the untouched original
-          citations. Only enter bibliographic information you have identified.
-        </p>
-        <div className="metadata-fields">
-          {(
-            [
-              ["citation", "Corrected citation"],
-              ["authors", "Authors"],
-              ["year", "Year"],
-              ["paperTitle", "Paper title"],
-              ["referenceType", "Reference type"],
-              ["doi", "Identified DOI"],
-              ["articleUrl", "Article link"],
-              ["verificationNote", "Verification evidence"],
-            ] as const
-          ).map(([key, label]) => (
-            <label key={key}>
-              {label}
-              <input
-                aria-label={label}
-                value={r[key]}
-                onChange={(e) => change({ [key]: e.target.value })}
-              />
-            </label>
-          ))}
-          <label>
-            Bibliographic verification
-            <select
-              aria-label="Bibliographic verification"
-              value={r.verification}
-              onChange={(e) =>
-                change({
-                  verification: e.target
-                    .value as ResearchRecord["verification"],
-                })
-              }
-            >
-              <option value="not_independently_verified">
-                Not independently verified
-              </option>
-              <option value="verified_by_user">Verified by me</option>
-              <option value="needs_correction">Needs correction</option>
-            </select>
-          </label>
-        </div>
-        {r.articleUrl && !url && (
-          <p className="error">
-            Use a complete http:// or https:// article URL.
-          </p>
-        )}
-        {r.doi && !doi && (
-          <p className="error">
-            Enter a DOI beginning with 10. or a doi.org link.
-          </p>
-        )}
-        <label className="button file-button">
-          {busy ? "Saving PDF…" : "Attach your PDF"}
+      {eligible && (
+        <label className="paper-confirmation">
           <input
-            type="file"
-            aria-label="Attach research PDF"
-            accept=".pdf,application/pdf"
-            disabled={busy}
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              setBusy(true);
-              try {
-                const id = await attachPDF(file, files);
-                onChange((s) =>
-                  updateResearch(s, item.id, {
-                    attachmentIds: [
-                      ...reviewRecord(s, item.id).attachmentIds,
-                      id,
-                    ],
-                  }),
-                );
-                setError("");
-              } catch (err) {
-                setError(readableError(err));
-              } finally {
-                setBusy(false);
-                e.target.value = "";
-              }
+            type="checkbox"
+            checked={checked}
+            onChange={(event) => {
+              const value = event.target.checked;
+              onChange((s) => setPaperReview(s, e, value));
             }}
           />
+          I accessed and reviewed the paper.
         </label>
-        <p className="muted">
-          PDFs stay on this device and are included in full backups. Maximum 25
-          MB per file.
-        </p>
-        {r.attachmentIds.map((id, i) => (
-          <div className="attachment-row" key={id}>
-            <button
-              className="text-button"
-              onClick={() =>
-                void downloadPDF(id, files).catch((e) =>
-                  setError(readableError(e)),
-                )
-              }
-            >
-              Download attached PDF {i + 1}
-            </button>
-            <button
-              className="text-button"
-              onClick={() =>
-                change({
-                  attachmentIds: r.attachmentIds.filter((x) => x !== id),
-                  ...(r.state === "reviewed_paper"
-                    ? { state: "in_progress" as const }
-                    : {}),
-                })
-              }
-            >
-              Remove attachment {i + 1}
-            </button>
-          </div>
-        ))}
-      </details>
-      <details className="research-details">
-        <summary>Resolve reference identity</summary>
-        <p className="muted">
-          {item.identityStatus.replaceAll("_", " ")}. Original records are
-          always retained. Combining cards shares review state and journals; it
-          changes only the research denominator.
-        </p>
-        {state.catalog.possibleDuplicateCandidates
-          .filter((g) =>
-            g.reviewItemIds.some((id) => canonicalId(state, id) === item.id),
-          )
-          .map((g, i) => (
-            <p key={i} className="identity-note">
-              {g.note}
-              <br />
-              {g.reviewItemIds
-                .map(
-                  (id) =>
-                    state.catalog.reviewItems.find((c) => c.id === id)
-                      ?.displayCitation,
-                )
-                .join(" / ")}
-            </p>
-          ))}
-        <label>
-          Same reference as
-          <select
-            aria-label="Duplicate reference target"
-            value={mergeTarget}
-            onChange={(e) => setMergeTarget(e.target.value)}
-          >
-            <option value="">Choose an identified matching reference</option>
-            {researchItems(state)
-              .filter((c) => c.worldId === item.worldId && c.id !== item.id)
-              .map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.displayCitation}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label>
-          Identity evidence
-          <input
-            aria-label="Identity evidence"
-            value={evidence}
-            onChange={(e) => setEvidence(e.target.value)}
-            placeholder="Why these entries identify the same work"
-          />
-        </label>
-        <button
-          className="button"
-          disabled={!mergeTarget || !evidence.trim()}
-          onClick={() => {
-            try {
-              onChange((s) =>
-                mergeResearch(
-                  updateResearch(s, item.id, {
-                    verificationNote: [r.verificationNote, evidence]
-                      .filter(Boolean)
-                      .join("\n"),
-                  }),
-                  item.id,
-                  mergeTarget,
-                ),
-              );
-              setMergeTarget("");
-              setEvidence("");
-            } catch (e) {
-              setError(readableError(e));
-            }
-          }}
-        >
-          Combine these review cards
-        </button>
-        {Object.keys(state.aliases)
-          .filter((id) => canonicalId(state, id) === item.id)
-          .map((id) => (
-            <div className="identity-note" key={id}>
-              <p>
-                {state.catalog.reviewItems.find((c) => c.id === id)
-                  ?.displayCitation ?? id}
-              </p>
-              <details>
-                <summary>Retained metadata before combination</summary>
-                <pre>{JSON.stringify(state.records[id], null, 2)}</pre>
-              </details>
-              <button
-                className="text-button"
-                onClick={() => onChange((s) => unlinkResearch(s, id))}
-              >
-                Separate this review card again
-              </button>
-            </div>
-          ))}
-        {item.referenceIds.length > 1 && (
-          <div>
-            <p>Separate an original entry from this provisional card:</p>
-            {refs.map((ref) => (
-              <button
-                className="related-card"
-                key={ref.id}
-                onClick={() => onChange((s) => splitReference(s, ref.id))}
-              >
-                Separate entry {ref.indexEntryNumber} · {ref.rawCitation}
-              </button>
-            ))}
-          </div>
-        )}
-      </details>
-      <small className="research-id">Stable review ID · {item.id}</small>
+      )}
+      <Notes {...props} />
+      {!!(refs.length || topics.size) && (
+        <details className="research-details">
+          <summary>Lecture sources and topics</summary>
+          {e.courses.map((course) => {
+            const world = curriculum.worlds.find((w) => w.id === course.id)!;
+            return (
+              <section key={course.id} className="source-record">
+                <strong>{course.title}</strong>
+                {course.lessons.map((l) => {
+                  const block = state.catalog.lectureBlocks.find(
+                    (b) => b.lectureBlockId === l.id,
+                  );
+                  const pages = refs
+                    .filter((ref) => ref.source.lectureBlockId === l.id)
+                    .flatMap(
+                      (ref) =>
+                        ref.source.pdfPages?.map(pdfPageReference) ??
+                        (ref.source.slideLabels ?? ref.source.slides).map(
+                          (n) => "Slide " + n,
+                        ),
+                    );
+                  return (
+                    <div key={l.id}>
+                      <p>{l.title}</p>
+                      {!!pages.length && (
+                        <small>{[...new Set(pages)].join(" · ")}</small>
+                      )}
+                      {block?.outpostId && (
+                        <button
+                          className="text-button"
+                          onClick={() =>
+                            onNavigate(course.id, block.outpostId!)
+                          }
+                        >
+                          <MapPin size={14} /> Show Research and Quiz Hub in 3D
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+                {world.levels
+                  .filter((l) => topics.has(l.id))
+                  .map((l) => (
+                    <button
+                      key={l.id}
+                      className="related-card"
+                      onClick={() => onNavigate(course.id, l.id)}
+                    >
+                      <MapPin size={15} />
+                      Topic {academicTopicNumber(world, l)} · {l.title}
+                    </button>
+                  ))}
+              </section>
+            );
+          })}
+        </details>
+      )}
     </article>
   );
 }

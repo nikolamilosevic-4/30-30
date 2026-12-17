@@ -3,7 +3,7 @@
   inset: 0;
   z-index: 10000;
   pointer-events: none;
-  color: #edf4f6;
+  color: var(--text);
 }
 .tour-shade {
   position: fixed;
@@ -29,7 +29,7 @@
   padding: 21px;
   border: 1px solid #83a89f72;
   border-radius: 16px;
-  background: linear-gradient(145deg, #203744, #132330);
+  background: linear-gradient(145deg, #3F5976, var(--slate-blue) 55%);
   box-shadow: 0 24px 70px #0009;
   max-height: calc(100dvh - 24px);
   overflow: auto;
@@ -41,7 +41,7 @@
   justify-content: space-between;
   font-size: 10px;
   letter-spacing: 0.8px;
-  color: #9ebebd;
+  color: var(--text);
 }
 .tour-card h2 {
   font-size: 19px;
@@ -52,9 +52,10 @@
 .tour-card p {
   font-size: 12px;
   line-height: 1.8;
-  color: #c1d3dc;
+  color: var(--text);
   margin: 0 0 16px;
 }
+.tour-card p.error { color: #c1d3dc; }
 .tour-card footer {
   display: flex;
   gap: 8px;
@@ -67,9 +68,10 @@
   padding: 8px 12px;
   border-radius: 7px;
   background: #ffffff0b;
-  color: #d4e5e9;
+  color: var(--text);
   white-space: nowrap;
 }
+.tour-card button:where(:disabled) { color: #d4e5e9; }
 .tour-card button:disabled {
   opacity: 0.4;
 }
@@ -82,7 +84,7 @@
   margin-right: auto;
   background: transparent;
   padding-left: 0;
-  color: #9db7c2;
+  color: var(--text);
 }
 .tour-demos {
   display: flex;
@@ -94,8 +96,10 @@
 }
 .tour-demos button {
   border: 1px solid #8ab2aa50;
-  color: #b9dfd4;
+  color: var(--text);
 }
+.tour-card .tour-skip:disabled { color: #9db7c2; }
+.tour-demos button:disabled { color: #b9dfd4; }
 @keyframes tour-enter {
   from {
     opacity: 0;
@@ -137,5 +141,40 @@
   }
   .tour-card {
     animation: none;
+  }
+}
+
+.tour-card header button {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  font-size: 19px;
+  cursor: pointer;
+  padding: 0 6px;
+}
+@media (max-width: 700px) {
+  .tour-card {
+    max-height: 42dvh;
+    padding: 12px;
+  }
+  .tour-card p {
+    margin-block: 5px;
+    font-size: 13px;
+  }
+  .tour-card footer {
+    position: sticky;
+    bottom: -12px;
+    background: var(--slate-blue);
+    padding-bottom: 8px;
+  }
+  .app:has(~ .game-tour) .daily-card {
+    max-height: 45dvh;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tour-card,
+  .tour-outline {
+    animation: none;
+    transition: none;
   }
 }

@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef } from "react";
 import { assetUrl } from "./asset-url";
+import { campusArtOrder, campusWorldId } from "./campus-design";
 import { useTexture } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import {
@@ -21,9 +22,11 @@ import {
   mergeVertices,
 } from "three/addons/utils/BufferGeometryUtils.js";
 import { artFor, StoneMaterial, useMaterialCleanup } from "./art-direction";
+import { chooseWatercourse, habitatFor, habitatNoise, waterBed, type Watercourse } from "./kingdom-habitats";
 import {
   noise,
   shorelineRadius,
+  surfaceRadius,
   terrainHeight,
   levelCourts,
   type Point3,
@@ -31,11 +34,17 @@ import {
   type WorldPath,
 } from "./world-layout";
 
-export function landscapeField(region: RegionTerrain, paths: WorldPath[]) {
+export type LandscapeField = {
+  height: (x: number, z: number) => number;
+  clearance: (x: number, z: number) => number;
+  water?: Watercourse;
+};
+
+export function landscapeField(region: RegionTerrain, paths: WorldPath[]): LandscapeField {
   const cells = new Map<string, Point3[]>(),
     cell = 18;
   for (const p of [
-    ...paths.flatMap((path) => path.points.filter((_, i) => i % 2 === 0)),
+    ...paths.flatMap((path) => region.biome.form ? path.points : path.points.filter((_, i) => i % 2 === 0)),
     ...region.checkpoints.map((c) => c.position),
   ]) {
     const key = `${Math.floor(p[0] / cell)},${Math.floor(p[2] / cell)}`;
@@ -52,7 +61,12 @@ export function landscapeField(region: RegionTerrain, paths: WorldPath[]) {
           d = Math.min(d, Math.hypot(x - p[0], z - p[2]));
     return d;
   };
-  const height = (x: number, z: number) => {
+  const habitat = habitatFor(region);
+  const technology = region.id.startsWith("brain-stimulation-multimodal-");
+  const language = region.id.startsWith("human-language-");
+  const campus = region.id.startsWith(campusWorldId);
+  const rawHeight = (x: number, z: number) => {
+    if (region.biome.form === "maze") return terrainHeight(region, x, z);
     const u = (x - region.center[0]) / region.radius,
       v = (z - region.center[2]) / region.radius;
     const d = clearance(x, z),
@@ -64,16 +78,26 @@ export function landscapeField(region: RegionTerrain, paths: WorldPath[]) {
     const erosion =
       Math.sin(x * 0.18) * Math.cos(z * 0.13) * 1.4 +
       Math.sin(x * 0.071 + z * 0.1) * 2.2;
+    return terrainHeight(region, x, z) + shelter *
+      (region.biome.form === "cortex" ? ridge * .25 + 2.1 * Math.sin(x*.29 + 2*Math.sin(z*.145)) + erosion * .42 :
+        technology ? ridge * .11 + erosion * .15 : habitat ? ridge * habitat.relief + habitatNoise(x, z) * 1.8 : language ? ridge * .62 + erosion * .38 : campus ? ridge * .27 + erosion * .2 : ridge + erosion);
+  };
+  const water = chooseWatercourse(region, clearance, rawHeight);
+  const height = (x: number, z: number) => {
+    let y = rawHeight(x, z);
+    if (water) {
+      const t = Math.max(0, Math.min(1, (clearance(x, z) - 5) / 4));
+      y += (waterBed(water, x, z, y) - y) * t;
+    }
     return levelCourts(
       region,
       x,
       z,
-      terrainHeight(region, x, z) + shelter * (ridge + erosion),
+      y,
     );
   };
-  return { height, clearance };
+  return { height, clearance, water };
 }
-export type LandscapeField = ReturnType<typeof landscapeField>;
 
 export function sculptTerrain(
   region: RegionTerrain,
@@ -89,22 +113,29 @@ export function sculptTerrain(
   const rings = low ? 32 : 60,
     segments = low ? 80 : 128,
     art = artFor(order);
-  const grass = new Color(art.ground),
-    meadow = new Color(art.meadow),
-    rock = new Color(art.rock),
+  const habitat = habitatFor(region);
+  const customPalette = order === 7 || order === 9 || order === campusArtOrder;
+  const grass = new Color(customPalette ? region.biome.land : habitat?.turf ?? art.ground),
+    meadow = new Color(customPalette ? region.biome.high : habitat?.sunlit ?? art.meadow),
+    rock = new Color(customPalette ? region.biome.rock : habitat?.stone ?? art.rock),
+    sand = new Color("#beaa77"),
+    moss = new Color("#5d793c"),
+    talus = new Color(),
     snow = new Color("#e5e9df");
   for (let r = 0; r <= rings + 12; r++)
     for (let a = 0; a <= segments; a++) {
       const angle = (a / segments) * Math.PI * 2,
         cliff = Math.max(0, r - rings) / 12;
-      const edge =
-        shorelineRadius(region, angle) *
-        (1 + 0.018 * Math.sin(angle * 13 + region.seed));
+      const edge = surfaceRadius(region, angle);
       const radius =
         edge *
         (r <= rings
           ? r / rings
-          : 1 + Math.sin(cliff * Math.PI) * 0.045 - cliff * 0.03);
+          : region.biome.form === "maze" ? 1 - cliff * .025
+          : region.biome.form === "ascent" ? 1 + cliff * (.37 + Math.sin(angle * 9) * .06)
+          : habitat
+            ? 1 + cliff * (0.25 + 0.11 * Math.sin(angle * 2 + region.seed))
+            : 1 + Math.sin(cliff * Math.PI) * 0.045 - cliff * 0.03);
       const x = region.center[0] + Math.cos(angle) * radius,
         z = region.center[2] + Math.sin(angle) * radius;
       let y = field.height(x, z);
@@ -113,6 +144,14 @@ export function sculptTerrain(
           y * (1 - cliff) -
           5 * cliff +
           Math.sin(cliff * 28 + angle * 9) * Math.sin(cliff * Math.PI) * 1.1;
+      if (order === 7 && cliff > 0)
+        y = field.height(x, z) - cliff * (17 + 2 * Math.cos(angle * 10));
+      if (region.biome.form === "ascent" && cliff > 0)
+        y = field.height(x, z) - cliff * (88 + 6 * Math.cos(angle * 9));
+      if (habitat && cliff > 0) {
+        const ledge = Math.sin(cliff * Math.PI) * (0.65 + 0.35 * Math.sin(angle * 9));
+        y += ledge * 2.4 + Math.sin(cliff * 28 + angle * 16) * ledge * 1.55;
+      }
       const grade = Math.max(
         0,
         (y - region.center[1] - region.biome.relief * 0.6) / 18,
@@ -127,12 +166,52 @@ export function sculptTerrain(
         .lerp(rock, Math.min(0.9, grade * 0.3));
       if (cliff > 0)
         c = rock.clone().multiplyScalar(0.8 + Math.sin(cliff * 45) * 0.08);
-      if (order === 4 && cliff === 0)
-        c.lerp(
-          snow,
-          Math.max(0, Math.min(0.95, (y - region.center[1] - 3) / 22)) *
-            Math.max(0.1, 1 - grade * 0.15),
-        );
+      if (order === 7) {
+        const seam = Math.min(Math.abs(Math.sin(x * .33)), Math.abs(Math.sin(z * .33)));
+        const panel = Math.cos(Math.floor(x / 9.5) * 2.1 + Math.floor(z / 9.5));
+        if (cliff === 0) c.lerp(rock, seam < .09 ? .27 : 0).multiplyScalar(.96 + panel * .075);
+        else c.multiplyScalar(.94 + Math.sin(cliff * 36) * .17);
+      }
+      if (order === 9 && cliff > 0) {
+        const seam = Math.pow(.5 + .5 * Math.cos(y * 1.25 + .32 * Math.sin(angle * 9)), 6);
+        c.lerp(meadow, .13 + seam * .16);
+      }
+      if (habitat) {
+        const patch = habitatNoise(x, z) * 0.5 + 0.5;
+        if (cliff > 0) {
+          talus.copy(moss).lerp(sand, Math.max(0, (cliff - 0.6) * 2));
+          c.copy(rock).lerp(talus, 0.24 + patch * 0.42)
+            .multiplyScalar(0.89 + Math.sin(y * 1.7 + patch * 6) * 0.09);
+        } else {
+          c.copy(grass).lerp(meadow, patch * 0.55 + grade * -0.035)
+            .lerp(rock, Math.min(0.66, grade * 0.33));
+          if (region.index === 6)
+            c.lerp(snow, Math.max(0, Math.min(.83, (y - region.center[1] - 15) * .074 * (0.65 + patch * .61))));
+          if (field.water && y < field.water.center[1] + 1.5)
+            c.lerp(sand, Math.max(0, 1 - Math.abs(y - field.water.center[1] + 0.4) * 0.5) * 0.76);
+        }
+      }
+      if (order === 4 && cliff > 0) {
+        c.lerp(snow, Math.min(.95,Math.max(0,(y-245)/200+.15*Math.sin(angle*15))));
+      } else if (order === 4) {
+        const frost = (y - 200) / 270 + grade * .6 + .14 * Math.sin(x * .23 + z * .07);
+        c.lerp(rock, Math.min(1, Math.max(0, (y-100)/230)))
+          .lerp(snow, Math.min(.98, Math.max(0, frost)));
+      }
+      if (order === 2) {
+        const groove = .5 + .5 * Math.sin(.42 * x + 1.6 * Math.cos(z*.27) + .75 * Math.cos(x*.17+z*.31));
+        c.lerp(rock, .38 * groove ** 4);
+      }
+      if (order >= 2 && order <= 5 && !cliff) {
+        // Bake grounding and the lee-side shade into the vertex colours.
+        // This is also visible at low quality, with dynamic shadows disabled.
+        for(const cp of region.checkpoints) {
+          const dx=x-cp.position[0],dz=z-cp.position[2];
+          if(Math.abs(dx)>10 || Math.abs(dz)>13) continue;
+          const shade=(dx-1.6)**2*.038+(dz+3)**2*.028;
+          c.multiplyScalar(1-.51*Math.max(0,1-shade*.43)**2);
+        }
+      }
       c.multiplyScalar(variation);
       positions.push(x, y, z);
       colors.push(c.r, c.g, c.b);

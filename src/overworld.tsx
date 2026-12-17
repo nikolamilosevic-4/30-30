@@ -4,16 +4,16 @@ import { ArchitectureModel } from "./architecture";
 import { artFor, StoneMaterial } from "./art-direction";
 import { Forest } from "./landscape";
 import { Trail } from "./terrain";
+import { SimulationSurface } from "./simulation";
+import { Scenery } from "./scenery-geometry";
+import { neuron } from "./neural-grove";
+import { TechnologyFacility } from "./technology";
+import { InscriptionStele, ScriptHouse } from "./language-art";
+import { campusArtOrder } from "./campus-design";
+import { MedicalCampusBuilding } from "./medical-campus";
 import type { Point3, WorldPath } from "./world-layout";
 
 // Composed miniature environments, independent of the curriculum generator.
-export const HUB_POSITIONS: Point3[] = [
-  [-31, 0, 15],
-  [-25, 0, -27],
-  [15, 0, -33],
-  [42, 0, 1],
-  [12, 0, 37],
-];
 const plans = [
   {
     radius: 15,
@@ -93,7 +93,20 @@ const plans = [
       [8, 7],
     ],
   },
+  {
+    radius: 14,
+    ridge: 16,
+    rotation: 0.15,
+    trees: [
+      [-9, -3], [-9, 2], [-7, 6], [8, -4], [9, 0],
+      [7, 4], [-6, -7], [-2, -9], [4, -8],
+    ],
+  },
+  { radius: 14, ridge: 8, rotation: 0, trees: [] },
+  { radius: 15, ridge: 14, rotation: -.18, trees: [[-9, -4], [-8, 6], [8, -5], [9, 3], [3, -9]] },
+  { radius: 15, ridge: 7, rotation: 0, trees: [[-10,-4],[-8,4],[8,-6],[10,4],[2,-10]] },
 ];
+const hubPlan = (order: number) => plans[order === campusArtOrder ? 8 : order === 9 ? 7 : order - 1] ?? plans[0];
 function surface(order: number, x: number, z: number) {
   const hill = (cx: number, cz: number, h: number, wx: number, wz: number) =>
     Math.exp(-((x - cx) ** 2 / wx + (z - cz) ** 2 / wz)) * h;
@@ -111,6 +124,11 @@ function surface(order: number, x: number, z: number) {
     const t = Math.max(0, Math.min(1, (1.2 - r) / 0.55));
     height = 11 * t * t * (3 - 2 * t) + hill(10, -6, 5, 20, 25);
   }
+  if (order === 6)
+    height = hill(-6, -6, 8, 24, 42) + hill(6, -8, 5, 32, 28);
+  if (order === 7) return 4.2 + Math.max(0, 2.8 - Math.hypot(x, z + 6) * .32);
+  if (order === 9) height = hill(-3, -6, 6.7, 42, 30) + hill(6, -2, 3.2, 30, 35);
+  if (order === campusArtOrder) height = hill(0, -3, 1.55, 170, 140);
   const erosion =
     (Math.sin(x * 1.3 + z * 0.55) + Math.cos(z * 1.2 - x * 0.3)) *
     0.22 *
@@ -124,7 +142,7 @@ function islandGeometry(order: number) {
     idx: number[] = [],
     segments = 112,
     rings = 34,
-    plan = plans[order - 1],
+    plan = hubPlan(order),
     art = artFor(order);
   for (let r = 0; r <= rings + 12; r++)
     for (let a = 0; a <= segments; a++) {
@@ -132,7 +150,8 @@ function islandGeometry(order: number) {
         cliff = Math.max(0, r - rings) / 12;
       const radius =
         plan.radius *
-        (1 + Math.sin(theta * 3 + order) * 0.1 + Math.cos(theta * 7) * 0.045) *
+        (order === 5 ? .85 / Math.max(Math.abs(Math.cos(theta)), Math.abs(Math.sin(theta))) :
+          1 + Math.sin(theta * 3 + order) * 0.1 + Math.cos(theta * 7) * 0.045) *
         (r <= rings
           ? r / rings
           : 1 + Math.sin(cliff * Math.PI) * 0.045 - cliff * 0.04);
@@ -184,9 +203,43 @@ function islandGeometry(order: number) {
   g.computeVertexNormals();
   return g;
 }
+function CourseMiniature({order}:{order:number}) {
+  const geometry=useMemo(()=>{
+    const b=new Scenery();
+    if(order===1){
+      for(const x of [-10,-7,-4,0,4,8,11]){
+        const z= Math.abs(x) > 8 ? -1 : -7;
+        const h=14-Math.abs(x)*.63+3*Math.sin(x*5);
+        const y=surface(order,x,z);
+        b.box("#0d3628",[x,y+h/2-1,z],[2.5,h+2,2.52]);
+        b.box("#2bff76",[x,y+h,z],[2.54,.18,2.58]);
+        for(let i=0;i<5;i++)
+          b.box("#3bff96",[x,y+h-i*1.14-1,z+1.3],[1.84,.22,.1]);
+      }
+    }else if(order===2){
+      neuron(b,[-5,18,-6],1.22,7);
+      neuron(b,[8,11,0],.79,18);
+      neuron(b,[-9,7,5],.69,23);
+      b.strand([[-9,7,5],[-5,10,2],[-7,15,-3],[-5,18,-6],[2,15,-4],[8,11,0]],.5,.39,"#ffca91","#e24673");
+    }else{
+      for(const s of [-1,1]){
+        for(const [x,z,w,d] of [[10,0,1.42,20],[6,9,7,1.42],[6,-8,7,1.42],
+          [6,4,1.4,6],[8,0,4,1.4],[4,-3,4,1.4],[3,-5,1.4,5]]){
+          const y=surface(order,x*s,z)+2.5;
+          b.box("#12545a",[s*x,y-1.92,z],[w,4,d]);
+          b.box("#efbd62",[s*x,y,z],[w+.08,.28,d+.08]);
+        }
+      }
+    }
+    return b.finish();
+  },[order]);
+  useEffect(()=>()=>geometry.dispose(),[geometry]);
+  return <mesh geometry={geometry} castShadow receiveShadow><meshStandardMaterial vertexColors /></mesh>;
+}
+
 export const HubIsland = memo(function HubIsland({ order }: { order: number }) {
   const g = useMemo(() => islandGeometry(order), [order]),
-    plan = plans[order - 1];
+    plan = hubPlan(order);
   const trees = useMemo(
     () =>
       plan.trees
@@ -219,9 +272,27 @@ export const HubIsland = memo(function HubIsland({ order }: { order: number }) {
   return (
     <group name={`handcrafted-subject-island:${order}`}>
       <mesh geometry={g} receiveShadow castShadow>
-        <StoneMaterial vertexColors bumpScale={0.28} side={2} />
+        {order===1 ? <SimulationSurface/> : order===4 ? <meshStandardMaterial vertexColors roughness={.96} side={2}/> : <StoneMaterial vertexColors bumpScale={0.28} side={2} />}
       </mesh>
-      <ArchitectureModel
+      {order === campusArtOrder ? (
+        <>
+          <MedicalCampusBuilding program="clinic" position={[-4, surface(order, -4, 2), 2]} scale={1.18} simple />
+          <MedicalCampusBuilding program="imaging" district={1} position={[5, surface(order, 5, -4), -4]} scale={.92} simple />
+          <Forest spots={trees} seed={120} order={order} />
+        </>
+      ) : order === 9 ? (
+        <>
+          <ScriptHouse index={3} scale={1.36} position={[0, surface(order, 0, 2), 2]} archive />
+          <InscriptionStele index={0} position={[-6, surface(order, -6, -5), -5]} scale={.9} rotation={.2} />
+          <InscriptionStele index={6} position={[6.5, surface(order, 6.5, -3), -3]} scale={.8} rotation={-.25} />
+        </>
+      ) : order === 7 ? (
+        <>
+          <TechnologyFacility kind="coil" position={[-3, surface(7,-3,3),3]} scale={1.4} />
+          <TechnologyFacility kind="sensor" position={[6,surface(7,6,-3),-3]} scale={1.13} cool />
+          <TechnologyFacility kind="relay" position={[-6,surface(7,-6,-5),-5]} scale={.74} cool />
+        </>
+      ) : <><ArchitectureModel
         order={order}
         landmark
         position={[-0.7, surface(order, -0.7, 3), 3]}
@@ -239,47 +310,15 @@ export const HubIsland = memo(function HubIsland({ order }: { order: number }) {
         variant={2}
         rotation={-0.1}
       />
-      <Forest
+      {order===1 || order===2 || order===5 ? <CourseMiniature order={order}/> : <Forest
         spots={trees}
         order={order}
-        pine={order === 2 || order === 4}
+        pine={order === 4}
         seed={order * 28}
-      />
+      />}
+      </>}
       <Trail path={road} order={order} />
     </group>
   );
 });
 
-const bridges: WorldPath[] = HUB_POSITIONS.map((p, i) => {
-  const q = HUB_POSITIONS[(i + 1) % 5],
-    dx = q[0] - p[0],
-    dz = q[2] - p[2],
-    d = Math.hypot(dx, dz),
-    start = plans[i].radius * 0.85,
-    end = plans[(i + 1) % 5].radius * 0.85;
-  return {
-    id: `overworld-causeway-${i}`,
-    from: "",
-    to: "",
-    regionIndex: 0,
-    kind: "bridge",
-    points: Array.from({ length: 24 }, (_, j): Point3 => {
-      const t = j / 23,
-        r = start + (d - start - end) * t;
-      return [
-        p[0] + (dx / d) * r,
-        4.8 + Math.sin(t * Math.PI) * 1.5,
-        p[2] + (dz / d) * r,
-      ];
-    }),
-  };
-});
-export function OverworldCauseways({orders=[1,2,3,4,5]}:{orders?:number[]}) {
-  return (
-    <group name="overworld-stone-causeways">
-      {bridges.map((p, i) => orders.includes(i+1) && orders.includes((i+1)%5+1) ? (
-        <Trail key={p.id} path={p} order={i + 1} />
-      ) : null)}
-    </group>
-  );
-}

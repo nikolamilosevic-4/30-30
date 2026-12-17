@@ -24,11 +24,11 @@ export function publicationLinks(
     record.paperTitle.trim() || item.titleAsIndexed || citation.trim(),
   ];
   for (const value of [
-    record.authors ||
+    record.authors || item.authorsAsIndexed ||
       (item.titleAsIndexed
         ? citation.replace(/\s*\(\d{4}[a-z]?\).*$/, "")
         : ""),
-    record.year ||
+    record.year || item.yearAsIndexed ||
       (item.titleAsIndexed
         ? (citation.match(/\((\d{4}[a-z]?)\)/)?.[1] ?? "")
         : ""),
@@ -42,10 +42,6 @@ export function publicationLinks(
   }
   const query = parts.join(" ").replace(/\s+/g, " ").trim();
   const searches: PublicationLink[] = [
-    {
-      label: "Google Scholar",
-      url: `https://scholar.google.com/scholar?q=${encodeURIComponent(query)}`,
-    },
     {
       label: "PubMed",
       url: `https://pubmed.ncbi.nlm.nih.gov/?term=${encodeURIComponent(query)}`,
@@ -77,6 +73,9 @@ export function publicationLinks(
     record.verification === "verified_by_user",
     "Your DOI · unverified",
   );
+  // An assigned paper can have a DOI even when it has no lecture occurrence.
+  if (item.doiVerified || !references.length)
+    addDOI(item.doiUrl || item.doiAsPrinted || "", !!item.doiVerified, "As supplied · unverified");
   for (const ref of references) {
     const verified =
       ["verified", "verified_by_user", "independently_verified"].includes(

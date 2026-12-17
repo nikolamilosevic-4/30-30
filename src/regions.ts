@@ -1,9 +1,13 @@
 import {
   isComplete,
+  countsTowardCourseProgress,
+  requiredTaskProgress,
   type Level,
   type Progress,
   type World,
 } from "./domain";
+
+import { readingHouse, readingProgress, withReadingCredit } from "./mandatory-readings";
 
 export interface StudyRegion {
   id: string;
@@ -83,6 +87,7 @@ export function studyRegions(world: World): StudyRegion[] {
 }
 
 export function regionForLevel(world: World, id: string) {
+  id = readingHouse(id)?.before ?? id;
   return Math.max(
     0,
     studyRegions(world).findIndex((r) => r.levels.some((l) => l.id === id)),
@@ -91,84 +96,22 @@ export function regionForLevel(world: World, id: string) {
 
 export function regionProgress(
   region: StudyRegion,
-  _world: World,
+  world: World,
   progress: Progress,
 ) {
-  const tasks = region.levels.flatMap((l) => l.tasks.filter((t) => t.required));
-  const done = tasks.filter((t) => progress.tasks[t.id]).length;
-  const levelsDone = region.levels.filter((l) =>
+  const tasks = withReadingCredit(requiredTaskProgress(region.levels, progress), readingProgress(world.id, progress, region.levels));
+  const coursework = region.levels.filter(countsTowardCourseProgress);
+  const levelsDone = coursework.filter((l) =>
     isComplete(l, progress),
   ).length;
   return {
-    done,
-    total: tasks.length,
-    percent: tasks.length ? (done / tasks.length) * 100 : 0,
+    ...tasks,
+    percent: world.progressionUnit === "topics"
+      ? 100 * levelsDone / Math.max(1, coursework.length)
+      : (tasks.percent ?? 0),
     levelsDone,
     unlocked: true,
   };
 }
 
-// Recompute grouping metadata after an explicit editor change or a source merge.
-// Unassigned legacy/custom levels are retained in the last region, with their IDs intact.
-export function synchronizeRegions(world: World): World {
-  if (!world.lectureBlocks?.length) return world;
-  const blockIds = new Set(world.lectureBlocks.map((b) => b.id));
-  const levels = world.levels.map((l) => ({
-    ...l,
-    lectureBlockId:
-      l.lectureBlockId && blockIds.has(l.lectureBlockId)
-        ? l.lectureBlockId
-        : world.lectureBlocks!.at(-1)!.id,
-  }));
-  const lectureBlocks = world.lectureBlocks.map((b) => {
-    const members = levels.filter((l) => l.lectureBlockId === b.id);
-    const section =
-      world.courseSections?.find((s) => s.id === b.courseSectionId) ??
-      world.courseSections?.find((s) => s.lectureBlockIds.includes(b.id)) ??
-      world.courseSections?.at(-1);
-    return {
-      ...b,
-      ...(section ? { courseSectionId: section.id } : {}),
-      levelIds: members.map((l) => l.id),
-      levelCount: members.length,
-      taskCount: members.reduce((count, l) => count + l.tasks.length, 0),
-    };
-  });
-  const result = {
-    ...world,
-    levels,
-    lectureBlocks,
-    ...(world.courseSections
-      ? {
-          courseSections: world.courseSections.map((s) => {
-            const blocks = lectureBlocks.filter(
-              (b) => b.courseSectionId === s.id,
-            );
-            return {
-              ...s,
-              lectureBlockIds: blocks.map((b) => b.id),
-              lectureCount: blocks.length,
-              levelCount: blocks.reduce((n, b) => n + b.levelCount, 0),
-              taskCount: blocks.reduce((n, b) => n + b.taskCount, 0),
-              slideCount: blocks.reduce((n, b) => n + (b.slideCount ?? 0), 0),
-            };
-          }),
-        }
-      : {}),
-  };
-  if (result.facultyBlocks)
-    result.facultyBlocks = result.facultyBlocks.map((f) => {
-      const sections =
-        result.courseSections?.filter((s) => s.facultyBlockId === f.id) ?? [];
-      return {
-        ...f,
-        courseSectionIds: sections.map((s) => s.id),
-        lectureBlockIds: sections.flatMap((s) => s.lectureBlockIds),
-        lectureCount: sections.reduce((n, s) => n + s.lectureCount, 0),
-        levelCount: sections.reduce((n, s) => n + s.levelCount, 0),
-        taskCount: sections.reduce((n, s) => n + s.taskCount, 0),
-        slideCount: sections.reduce((n, s) => n + s.slideCount, 0),
-      };
-    });
-  return result;
-}
+export { synchronizeRegions } from "./curriculum-regions";

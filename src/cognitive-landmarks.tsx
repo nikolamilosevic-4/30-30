@@ -8,7 +8,6 @@ import {
   Color,
 } from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { StoneMaterial } from "./art-direction";
 import type { Point3, TerritoryTerrain, WorldLayout } from "./world-layout";
 
 // Architectural metaphors only. Curriculum destinations are generated elsewhere.
@@ -148,43 +147,35 @@ export const FacultyLandmass = memo(function FacultyLandmass({
 }) {
   const geometry = useMemo(() => {
     const members = layout.regions.filter(r => faculty.regionIndices.includes(r.index));
-    // Coastal shelves and short isthmuses leave real bays between districts.
-    // A convex hull used to fill every gap with a giant, unused grass triangle.
-    const joined = new Set([0]);
-    const necks: [Point3, Point3][] = [];
-    while (joined.size < members.length) {
-      let best = Infinity, from = 0, to = 0;
-      for (const i of joined) for (let j = 0; j < members.length; j++) {
-        if (joined.has(j)) continue;
-        const a = members[i].center, b = members[j].center;
-        const d = Math.hypot(a[0] - b[0], a[2] - b[2]);
-        if (d < best) { best = d; from = i; to = j; }
+    // Bedrock continues below the walkable terraces, descending into haze.
+    // Use all neighbours to cap its height at the saddle between faculties.
+    const positions:number[]=[], colors:number[]=[], uv:number[]=[], indices:number[]=[];
+    const {minX,maxX,minZ,maxZ}=faculty.bounds;
+    const apron=faculty.index===0?460:870;
+    const nx=Math.ceil((maxX-minX+apron*2)/12), nz=Math.ceil((maxZ-minZ+apron*2)/12);
+    const granite=new Color("#61748a"),snow=new Color("#dfefff"),tint=new Color();
+    for(let z=0;z<=nz;z++)for(let x=0;x<=nx;x++){
+      const px=minX-apron+x*12, pz=minZ-apron+z*12;
+      let height=-1200, ceiling=Infinity;
+      for(const r of members){
+        const d=Math.hypot(px-r.center[0],pz-r.center[2]);
+        height=Math.max(height,r.center[1]-18-Math.max(0,d-r.radius*.84)*.89);
       }
-      necks.push([members[from].center, members[to].center]); joined.add(to);
-    }
-    const shoreDistance = (x: number, z: number) => {
-      let field = Math.max(...members.map(r => r.radius + 10 - Math.hypot(x - r.center[0], z - r.center[2])));
-      for (const [a,b] of necks) {
-        const dx = b[0] - a[0], dz = b[2] - a[2];
-        const t = Math.max(0, Math.min(1, ((x-a[0])*dx + (z-a[2])*dz) / (dx*dx + dz*dz)));
-        field = Math.max(field, 16 - Math.hypot(x-a[0]-dx*t, z-a[2]-dz*t));
+      for(const r of layout.regions){
+        const dz=pz-r.center[2], d=Math.hypot(px-r.center[0],dz);
+        ceiling=Math.min(ceiling,r.center[1]-10-.235*dz+Math.max(0,d-r.radius)*.61);
       }
-      return field + Math.sin(x*.057)*Math.cos(z*.043)*3;
-    };
-    const positions: number[] = [], colors: number[] = [], uv: number[] = [], indices: number[] = [];
-    const {minX,maxX,minZ,maxZ} = faculty.bounds;
-    const nx = Math.ceil((maxX-minX)/8), nz = Math.ceil((maxZ-minZ)/8);
-    const ground = new Color(faculty.index === 0 ? '#85968b' : '#879990'), sand = new Color('#b8b2a1');
-    const fields: number[] = [];
-    for (let z=0;z<=nz;z++) for (let x=0;x<=nx;x++) {
-      const px = minX+(maxX-minX)*x/nx, pz = minZ+(maxZ-minZ)*z/nz;
-      const f = shoreDistance(px,pz), relief = Math.sin(px*.035)*Math.cos(pz*.025);
-      const height = f < 0 ? Math.max(-6, f*.6) : Math.min(6, f*.2)*(0.8+relief*.2);
-      positions.push(px,height,pz); uv.push(px/18,pz/18); fields.push(f);
-      colors.push(...sand.clone().lerp(ground,Math.min(1,Math.max(0,f/18))).multiplyScalar(.92+relief*.07).toArray());
-      if(x && z) {
+      const fold=px*.033+Math.cos(pz*.013)*1.8;
+      const ridge=Math.abs(Math.sin(fold+pz*.017))-.77+.43*Math.cos(px*.089-pz*.076)
+        +.28*Math.cos(fold*1.7+pz*.105)+.19*Math.sin(px*587+pz*19);
+      height=Math.min(ceiling-.5*faculty.index,height+ridge*28);
+      positions.push(px,height,pz); uv.push(px/25,pz/25);
+      tint.copy(granite).lerp(snow,Math.min(.98,Math.max(0,(height+ridge*77-228)/241)))
+        .multiplyScalar(.87+ridge*.16);
+      colors.push(tint.r,tint.g,tint.b);
+      if(x && z){
         const d=z*(nx+1)+x, c=d-1, b=d-(nx+1), a=b-1;
-        if(Math.max(fields[a],fields[b],fields[c],fields[d]) > -10) indices.push(a,c,b,b,c,d);
+        indices.push(a,c,b,b,c,d);
       }
     }
     const g = new BufferGeometry();
@@ -202,7 +193,19 @@ export const FacultyLandmass = memo(function FacultyLandmass({
       geometry={geometry}
       receiveShadow
     >
-      <StoneMaterial vertexColors roughness={0.96} side={2} />
+      <meshStandardMaterial vertexColors roughness={0.96} side={2} onBeforeCompile={footHaze} />
     </mesh>
   );
 });
+
+// The lowest faces of the massif disappear into a bank of cloud. Unlike
+// distance fog this also softens the foothills in the course-wide view.
+const footHaze: import("three").MeshStandardMaterial["onBeforeCompile"] = shader => {
+  shader.vertexShader = "varying float elevation;\n"+shader.vertexShader.replace(
+    "#include <begin_vertex>", "#include <begin_vertex>\n elevation=position.y;");
+  shader.fragmentShader = "varying float elevation;\n"+shader.fragmentShader.replace(
+    "#include <opaque_fragment>", `
+      outgoingLight=mix(vec3(.47,.63,.79),outgoingLight,smoothstep(-143.,109.,elevation));
+      #include <opaque_fragment>
+    `);
+};

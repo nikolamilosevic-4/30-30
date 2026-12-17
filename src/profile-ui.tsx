@@ -1,3 +1,6 @@
+import { Leaderboard } from "./leaderboard";
+import { sharedScore } from "./standings";
+import { metrics as courseMetrics } from "./domain";
 import {
   lazy,
   Fragment,
@@ -65,7 +68,7 @@ export function ProfileApp({
       target?: string;
     } | null>(null);
   const tourLobby = !!session && (tour?.step === 1 || tour?.step === 2);
-  const tourEditor = !!session && tour?.step === 12;
+  const tourEditor = !!session && tour?.step === 11;
   const editor = tourEditor ? session!.profile : editing;
   const ready = !!collection;
   useEffect(() => {
@@ -254,8 +257,9 @@ export function ProfileApp({
           key={typeof editor === "string" ? editor : editor.id}
           profile={editor === "new" ? null : editor}
           busy={busy}
+          publicConsent
           touring={tourEditor}
-          onCancel={() => (tourEditor ? void tour?.go(11) : setEditing(null))}
+          onCancel={() => (tourEditor ? void tour?.go(10) : setEditing(null))}
           onSave={(details) =>
             run(async () => {
               if (!repo) return;
@@ -285,6 +289,31 @@ export function ProfileApp({
           aria-label="Profile selection"
         >
           <h1>{managing ? "Manage Profiles" : "Who's studying?"}</h1>
+          {!managing && (
+            <Leaderboard
+              preview={tourLobby}
+              load={async () => {
+                const fresh = await repo!.load();
+                return fresh.profiles
+                  .filter((p) => p.publicSummaryConsent === true)
+                  .map((p) => ({
+                    id: p.id,
+                    name: [p.firstName, p.lastName].join(" ").trim(),
+                    avatar_id: p.avatarId,
+                    score: sharedScore(
+                      p.subjectIds,
+                      p.progress.study?.track,
+                      (id) => {
+                        const w = fresh.shared.curriculum.worlds.find(
+                          (x) => x.id === id,
+                        );
+                        return w ? courseMetrics(w, p.progress).percent : null;
+                      },
+                    ),
+                  }));
+              }}
+            />
+          )}
           {collection.profiles.length > 10 && (
             <input
               className="profile-search"
@@ -353,7 +382,6 @@ export function ProfileApp({
                   </button>
                   <CompetitiveScore
                     player={players.find((player) => player.id === p.id)!}
-                    forceExpanded={tour?.step === 1 && p.id === tour.owner}
                   />
                 </div>
               ))}
@@ -543,6 +571,7 @@ export function ProfileEditor({
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          if (touring) return;
           const p = profileDetailsSchema.safeParse(details);
           if (!p.success) {
             setError(p.error.issues[0].message);
@@ -627,12 +656,10 @@ export function ProfileEditor({
               }
             />
             <span>
-              Show my name, avatar and combined competitive score on the public
-              home screen.
-              <small>
-                Optional. Anyone can see these three details. Change this choice
-                here at any time.
-              </small>
+              {storageLocation === "your online account"
+                ? "Show my name, avatar and combined score on the public home screen and leaderboard."
+                : "Show my name, avatar and score on this browser’s leaderboard."}
+              <small>Optional. You can change this choice at any time.</small>
             </span>
           </label>
         )}

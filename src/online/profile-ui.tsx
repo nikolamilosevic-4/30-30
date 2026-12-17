@@ -1,3 +1,5 @@
+import { Leaderboard } from "../leaderboard";
+import { publicStandings } from "./standings";
 import {
   Fragment,
   useCallback,
@@ -69,16 +71,15 @@ export function OnlineProfileApp({
   });
   const [boardInitiallyOpen, setBoardInitiallyOpen] = useState(false);
   const tourLobby = !!session && (tour?.step === 1 || tour?.step === 2),
-    tourEditor = !!session && tour?.step === 12;
+    tourEditor = !!session && tour?.step === 11;
   const refresh = useCallback(async (r: OnlineRepository) => {
-    const [c, p, draft] = await Promise.all([
+    const [c, p] = await Promise.all([
       r.load(),
-      r.players(),
-      r.pending(),
+      r.players(true),
     ]);
     setCollection(c);
     setPlayers(p);
-    setPending(!!draft);
+    setPending(!!(await r.pending()));
   }, []);
   useEffect(() => {
     let active = true;
@@ -102,20 +103,17 @@ export function OnlineProfileApp({
     };
   }, [refresh]);
   useEffect(() => {
-    if (!repo) return;
+    if (!repo || (session && !tourLobby)) return;
     const update = () => {
-      void (async () => {
-        if (!session) await refresh(repo);
-        setPlayers(await repo.players());
-      })().catch((e) => setError(readableError(e)));
+      void refresh(repo).catch((e) => setError(readableError(e)));
     };
-    const unsubscribe = repo.subscribe(update);
+    const unsubscribe = repo.subscribe(update, setPlayers);
     window.addEventListener("focus", update);
     return () => {
       unsubscribe();
       window.removeEventListener("focus", update);
     };
-  }, [repo, session, refresh]);
+  }, [repo, session, tourLobby, refresh]);
   useEffect(() => {
     if (!session || !tour || !repo) return;
     return tour.onFinish(async (status, origin) => {
@@ -148,7 +146,6 @@ export function OnlineProfileApp({
   const open = () =>
     void run(async () => {
       if (!repo) return;
-      await refresh(repo);
       const c = await repo.load(),
         p = c.profiles[0];
       if (!p) throw Error("Create your profile first.");
@@ -190,7 +187,7 @@ export function OnlineProfileApp({
           touring={tourEditor}
           storageLocation="your online account"
           publicConsent
-          onCancel={() => (tourEditor ? void tour?.go(11) : setEditing(false))}
+          onCancel={() => (tourEditor ? void tour?.go(10) : setEditing(false))}
           onSave={(details) =>
             void run(async () => {
               if (own) {
@@ -234,6 +231,7 @@ export function OnlineProfileApp({
           aria-label="Profile selection"
         >
           <h1>Who's studying?</h1>
+          <Leaderboard load={publicStandings} preview={tourLobby} />
           <div className="profile-grid">
             {players.map((p) => (
               <div className="profile-entry" key={p.id} data-profile-id={p.id}>
@@ -251,10 +249,7 @@ export function OnlineProfileApp({
                     {p.id === repo?.uid ? " · You" : ""}
                   </span>
                 </button>
-                <CompetitiveScore
-                  player={p}
-                  forceExpanded={tour?.step === 1 && p.id === tour.owner}
-                />
+                <CompetitiveScore player={p} />
               </div>
             ))}
             {!own && (

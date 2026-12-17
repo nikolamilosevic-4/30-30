@@ -1,3 +1,4 @@
+import { examContact } from "./local-rules";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
@@ -13,15 +14,20 @@ import {
   X,
 } from "lucide-react";
 import {
+  academicTopicNumber,
+  countsTowardCourseProgress,
   countdown,
   effectiveExam,
   examSchema,
   formatDate,
   isComplete,
+  isProgrammingWorld,
   metrics,
   readableError,
   registrationState,
+  requiredTaskProgress,
   worldSchema,
+  type Exam,
   type ExamStatus,
   type Level,
   type SaveData,
@@ -29,6 +35,10 @@ import {
 } from "./domain";
 import { exportFile, previewImport, type MergePreview } from "./persistence";
 import { useGameTour } from "./tour";
+import { adjacentTopic } from "./walking";
+import { CourseVisual } from "./course-visual";
+import { StudyChecklist, topicReadings } from "./study-units";
+import { hasLesson, LessonProvider } from "./lesson-library";
 import {
   usePanelWindow,
   type PanelEdge,
@@ -200,6 +210,8 @@ export function ProgressBar({
     </div>
   );
 }
+import { comparative, readingHouse, readingProgress, routeLevels } from "./mandatory-readings";
+
 export function Checklist({
   world,
   level,
@@ -211,27 +223,47 @@ export function Checklist({
   onNext,
   relatedResearch,
   onPanelBounds,
+  atExamDestination = false,
 }: {
   world: World;
   level: Level;
   data: SaveData;
-  onToggle: (l: Level, id: string) => void;
+  onToggle: (l: Level, id: string, unit?: string[]) => void;
   onClose: () => void;
   onEdit: () => void;
   onExam: () => void;
   onNext: (id: string) => void;
   relatedResearch?: ReactNode;
   onPanelBounds?: PanelWindowPreference["onChange"];
+  atExamDestination?: boolean;
 }) {
-  const tasks = level.tasks.filter((t) => t.required),
-    done = tasks.filter((t) => data.progress.tasks[t.id]).length,
-    percent = Math.round((done / tasks.length) * 100);
+  const resource = level.resource;
+  const repository = resource?.kind === "repository" ? resource.url : null;
+  const standaloneCompletion = resource?.kind === "completion";
+  const house = readingHouse(level.id);
+  const minimalPanel = repository || standaloneCompletion;
+  const next = adjacentTopic(
+    routeLevels(world.levels).map((topic) => topic.id),
+    level.id,
+    1,
+  );
+  const {
+    done,
+    total,
+    percent: completion,
+  } = requiredTaskProgress([level], data.progress);
+  const percent = Math.round(completion ?? 0);
+  const lesson = world.lectureBlocks?.find((b) => b.id === level.lectureBlockId);
+  const academic = !!house || (!resource && hasLesson(lesson?.id));
+  const readings = topicReadings(level);
+  const mastered = readings.filter((r) => r.taskIds.every((id) => data.progress.tasks[id])).length;
+  const introduction = level.introduction ?? lesson?.centralIdea ?? lesson?.overview;
+  const detailedSlides = world.id === "cognitive-impairment-dementia";
   const filenames = [
     ...new Set(
       [
         level.source?.sourceFilename,
-        world.lectureBlocks?.find((b) => b.id === level.lectureBlockId)
-          ?.sourceFilename,
+        lesson?.sourceFilename,
         ...level.tasks.map((t) => t.source?.sourceFilename),
       ].filter((name): name is string => !!name),
     ),
@@ -239,48 +271,107 @@ export function Checklist({
   return (
     <Modal
       title={level.title}
-      eyebrow={`TOPIC ${String(level.order).padStart(2, "0")} · ${studyRegions(world).find((r) => r.levels.some((l) => l.id === level.id))?.title ?? world.title}`}
+      eyebrow={minimalPanel || academic ? undefined : `TOPIC ${String(academicTopicNumber(world, level)).padStart(2, "0")}${resource ? "" : ` · ${lesson?.title ?? world.title}`}`}
       onClose={onClose}
       side
-      windowPreference={onPanelBounds ? {
-        bounds: data.settings.topicPanel,
-        onChange: onPanelBounds,
-      } : undefined}
+      windowPreference={
+        onPanelBounds
+          ? {
+              bounds: data.settings.topicPanel,
+              onChange: onPanelBounds,
+            }
+          : undefined
+      }
     >
       <div className="panel-body">
-        <div className="completion-line">
+        {house ? (
+          <section className="reading-assignment" key={house.id}>
+            <p>{house.book}</p>
+            {house.page && <p>Starts on page {house.page}</p>}
+            {house.worldId === comparative && <p>Complete any 2 of the 7 readings for this course.</p>}
+            <div className="task-list academic-rows">
+              {house.checks.map(check => {
+                const checked = data.progress.readingScopes?.[check.id] === true;
+                return (
+                  <div key={check.id} className="task-entry">
+                    <label className={`task-row ${checked ? "checked" : ""}`}>
+                      <input type="checkbox" checked={checked} onChange={() => onToggle(level, check.id)} />
+                      <span className="task-checkbox">{checked && <Check size={16} />}</span>
+                      <span className="task-copy">
+                        <strong>{check.label}</strong>
+                        {check.included && <small>{check.included}</small>}
+                      </span>
+                    </label>
+                  </div>
+                );
+              })}
+            </div>
+            {house.exclusions && <>
+              <strong>Excluded from the exam</strong>
+              <ul>{house.exclusions.map(text => <li key={text}>{text}</li>)}</ul>
+            </>}
+          </section>
+        ) : academic ? (
+          <LessonProvider key={lesson?.id} id={lesson?.id}>
+            <div className="task-list academic-rows">
+              <StudyChecklist academic readings={readings.length ? readings : level.tasks.map(task=>({title:task.title,tasks:[task],taskIds:[task.id]}))}
+                level={level} progress={data.progress} onToggle={onToggle} />
+            </div>
+          </LessonProvider>
+        ) : <>
+        {!resource && <><div className="completion-line">
           <span>
-            {done}/{tasks.length} required tasks
+            {readings.length ? `${mastered}/${readings.length} learning units` : <>{done}/{total}{" "}
+            {isProgrammingWorld(world)
+              ? "required tasks"
+              : "required subtopics"}</>}
           </span>
           <strong>{percent}%</strong>
         </div>
-        <ProgressBar value={percent} />
-        {level.source && (
-          <div className="slide-reference">
-            <strong>
-              {
-                studyRegions(world).find((r) => r.id === level.lectureBlockId)
-                  ?.title
-              }
-            </strong>
-            <span>
-              Topic {level.source.topicNumber} · Slides{" "}
-              {level.source.slideRange}
-            </span>
-          </div>
+        <ProgressBar value={percent} /></>}
+        {!!readings.length && readings.length !== total && (
+          <small className="source-filename">Progress by source entry · {done}/{total}</small>
         )}
-        {filenames.map((name) => (
-          <p key={name} className="source-filename">
-            {name}
+        {!resource && lesson && (introduction
+          ? <p className="topic-introduction">{introduction}</p>
+          : level.tasks.length > 1 && <p className="topic-introduction">
+              {level.tasks[0].title} → {level.tasks.at(-1)?.title}
+            </p>)}
+        {!resource && lesson && level.source && (
+          <details className="topic-sources" key={level.id}>
+            <summary>
+              {level.source.pdfPages
+                ? pdfPageReference(level.source.pdfPages)
+                : `Slides ${level.source.slideRange?.replaceAll("--", "–")}`}
+              {level.source.mergedPdfPageStart && (
+                <> · Merged PDF pp. {level.source.mergedPdfPageStart}–{level.source.mergedPdfPageEnd}</>
+              )}
+              {" · Source details"}
+            </summary>
+            {level.source.topicNumber && <p>Outline topic {level.source.topicNumber} · p. {level.source.outlinePage}</p>}
+            {filenames.map((name) => <p key={name}>{name}</p>)}
+            {lesson.instructor && <p>
+              {lesson.instructor.startsWith("Instructor") ? lesson.instructor : `Instructor · ${lesson.instructor}`}
+            </p>}
+            {world.source?.slideNumberConvention && <p>{world.source.slideNumberConvention}</p>}
+          </details>
+        )}
+        {repository && <a className="button" href={repository} target="_blank" rel="noopener noreferrer">GitHub repository</a>}
+        {resource?.kind === "reading" && <p className="source-filename">{resource.purpose}</p>}
+        {resource?.kind === "reading" && relatedResearch}
+        {level.deadline && (
+          <p className="source-filename">
+            {level.deadline.certainty === "tentative" ? "Tentative deadline" : "Reported deadline"} · {level.deadline.label}
           </p>
+        )}
+        {world.id === "programming-cs" && level.note?.split("\n\n").map((paragraph) => (
+          <p className="source-convention" key={paragraph}>{paragraph}</p>
         ))}
-        {world.source?.slideNumberConvention && (
-          <p className="source-convention">
-            {world.source.slideNumberConvention}
-          </p>
-        )}
+
         <div className="task-list">
-          {level.tasks.map((task) => {
+          {readings.length ? (
+            <StudyChecklist readings={readings} level={level} progress={data.progress} onToggle={onToggle} />
+          ) : level.tasks.map((task) => {
             const checked = !!data.progress.tasks[task.id];
             return (
               <div className="task-entry" key={task.id} data-task-id={task.id}>
@@ -294,19 +385,32 @@ export function Checklist({
                     {checked ? <Check size={16} /> : null}
                   </span>
                   <span className="task-copy">
-                    <strong>{task.title}</strong>
-                    {task.source?.isVisualOrTransition && (
+                    <strong>
+                      {level.id === "human-language-field-work-report"
+                        ? "Check this box when you have completed the assignment."
+                        : repository && !checked ? "Not completed" : task.title}
+                    </strong>
+                    {resource?.kind === "videos" && <small>{checked ? "Watched" : "Mark as watched"}</small>}
+                    {(task.source?.slideClassification || task.source?.isVisualOrTransition) && (
                       <small className="slide-kind">
-                        Visual / transition slide · consult the original
-                        presentation
+                        {task.source.slideClassification ??
+                          "Visual / transition slide · consult the original presentation"}
                       </small>
                     )}
                     {task.source && (
                       <small className="task-source">
-                        {task.source.subtopicNumber} · Slides{" "}
-                        {task.source.slideRange}
+                        {task.source.originalOnly
+                          ? `Original · ${task.source.sourceFilename} · ${task.source.slideRange}`
+                          : task.source.pdfPages
+                          ? pdfPageReference(task.source.pdfPages)
+                          : task.source.slideLabel
+                          ? `Slide ${task.source.slideLabel} · Merged PDF p. ${task.source.mergedPdfPage}`
+                          : detailedSlides
+                            ? `Slide ${task.source.slideNumber} · Outline p. ${task.source.outlinePage}`
+                            : `${task.source.subtopicNumber} · Slides ${task.source.slideRange}`}
                       </small>
                     )}
+                    {!detailedSlides && task.description && <small className="task-source-note">{task.description}</small>}
                     {!task.required && (
                       <small>Optional · excluded from academic progress</small>
                     )}
@@ -315,7 +419,26 @@ export function Checklist({
                     )}
                   </span>
                 </label>
-                {filenames.length > 1 && task.source?.sourceFilename && (
+                {lesson && !!task.source?.notes?.length && (
+                  <details className="slide-notes">
+                    <summary>Slide notes</summary>
+                    {task.source.notes.map((note, i) => <p key={i}>{note}</p>)}
+                  </details>
+                )}
+
+                {detailedSlides && task.description && (
+                  <details className="slide-notes dementia-slide-notes">
+                    <summary>Slide content</summary>
+                    <p>{task.description}</p>
+                    {!!task.source?.visualMaterial?.length && (
+                      <CourseVisual taskId={task.id} caption={`Slide ${task.source.slideNumber} · ${task.title}`} />
+                    )}
+                  </details>
+                )}
+                {resource?.kind === "videos" && task.url && (
+                  <a className="text-button" href={task.url} target="_blank" rel="noopener noreferrer" aria-label={`Watch ${task.title}`}>Watch video</a>
+                )}
+                {!resource && filenames.length > 1 && task.source?.sourceFilename && (
                   <p className="source-filename">
                     {task.source.sourceFilename}
                   </p>
@@ -324,36 +447,25 @@ export function Checklist({
             );
           })}
         </div>
-        {relatedResearch}
-        {isComplete(level, data.progress) && (
+        {!resource && relatedResearch}
+        {!resource && isComplete(level, data.progress) && (
           <div className="success-note">
             <CheckCheck size={20} />
             <span>Topic complete.</span>
           </div>
         )}
-        {isComplete(level, data.progress) &&
-          (() => {
-            const next = world.levels.find(
-              (l) =>
-                l.prerequisiteLevelIds.includes(level.id) &&
-                !isComplete(l, data.progress),
-            );
-            return next ? (
-              <button
-                className="button primary full-width continue-journey"
-                onClick={() => onNext(next.id)}
-              >
-                Travel to topic {next.order} · {next.title}
-              </button>
-            ) : world.levels.every((l) => isComplete(l, data.progress)) ? (
-              <button
-                className="button primary full-width continue-journey"
-                onClick={() => onNext("$exam")}
-              >
-                Visit Final Exam Gate
-              </button>
-            ) : null;
-          })()}
+        {!resource && !next &&
+          world.hasFinalExam !== false &&
+          !atExamDestination &&
+          world.levels.filter(countsTowardCourseProgress).every((topic) => isComplete(topic, data.progress)) &&
+          (!readingProgress(world.id, data.progress).total || metrics(world, data.progress).percent === 100) && (
+            <button
+              className="button primary full-width continue-journey"
+              onClick={() => onNext("$exam")}
+            >
+              Visit Final Exam Gate
+            </button>
+          )}
         {level.type === "final_challenge" && (
           <div className="note">
             <Flag size={19} />
@@ -366,22 +478,63 @@ export function Checklist({
             </p>
           </div>
         )}
-        <button className="text-button" onClick={onEdit}>
+        {!resource && <button className="text-button" onClick={onEdit}>
           Edit lesson and task names
-        </button>
+        </button>}
+        </>}
       </div>
-      <footer className="panel-footer">
-        <span className="save-indicator">
-          <span />
-          Autosave enabled
-        </span>
-        <button className="button" onClick={onClose}>
-          Back to exploring
-        </button>
-      </footer>
+      {!minimalPanel && <footer className="panel-footer">
+        {!academic && <span className="save-indicator"><span />Autosave enabled</span>}
+        {next ? (
+          <button className="button primary" onClick={() => onNext(next)}>
+            {readingHouse(next) ? "Next Reading" : "Next Topic"} <span aria-hidden="true">→</span>
+          </button>
+        ) : (
+          <button className="button" onClick={onClose}>
+            Close Topic
+          </button>
+        )}
+      </footer>}
     </Modal>
   );
 }
+export function pdfPageReference(pages: string) {
+  return `PDF ${/^\d+$/.test(pages) ? "p." : "pp."} ${pages}`;
+}
+function ExamSchedule({ exam, registered }: { exam: Exam | null; registered: boolean }) {
+  const date = exam?.date;
+  const opens = exam?.registrationOpens;
+  const closes = exam?.registrationCloses;
+  const state = exam ? registrationState(exam, registered) : null;
+  return (
+    <div className="exam-schedule">
+      <p>Exam date: {date ? formatDate(date, true) : "Unknown"}</p>
+      <p className="registration-dates">
+        <span>
+          Exam registration date: {opens && closes
+            ? `${formatDate(opens, true)} – ${formatDate(closes, true)}`
+            : opens
+              ? `Opens ${formatDate(opens, true)} · closing date unknown`
+              : closes
+                ? `Closes ${formatDate(closes, true)} · opening date unknown`
+                : "Unknown"}
+        </span>
+        {state && (
+          <span className={`status-tag ${state === "Open" || state === "Marked registered" ? "positive" : ""}`}>
+            {state}
+          </span>
+        )}
+      </p>
+      {examContact && (!date || !opens || !closes) && (
+        <p className="exam-contact">
+          Would you like to have the examination dates added or updated? Please email Nikola at{" "}
+          <a href={"mailto:" + examContact}>{examContact}</a>.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function Calendar({
   data,
   onChange,
@@ -401,47 +554,42 @@ export function Calendar({
   useEffect(() => {
     focus.current?.scrollIntoView({ block: "center" });
   }, []);
+  const examWorlds = data.curriculum.worlds.filter((w) => !subjectIds || subjectIds.includes(w.id));
   return (
     <Modal
       title="Exam calendar"
-      eyebrow="FIRST SESSION · 2026 / 27"
       onClose={onClose}
       wide
     >
       <div className="panel-body">
         <div className="calendar-list">
-          {data.curriculum.worlds
-            .filter((w) => !subjectIds || subjectIds.includes(w.id))
-            .map((w) => {
+          {!examWorlds.length && <p>No courses selected.</p>}
+          {examWorlds.map((w) => {
               const exam = effectiveExam(w, data.progress),
-                state = registrationState(
-                  exam,
-                  !!data.progress.registered[w.id],
-                );
+                date = exam?.date,
+                hasExam = w.hasFinalExam !== false;
               return (
                 <article
                   ref={w.id === focusId ? focus : undefined}
                   key={w.id}
                   className="exam-row"
                 >
-                  <div className="exam-date">
+                  {date && <div className="exam-date" aria-hidden="true">
                     <strong>
-                      {new Date(exam.date + "T12:00:00Z").getUTCDate()}
+                      {new Date(date + "T12:00:00Z").getUTCDate()}
                     </strong>
                     <span>
-                      {formatDate(exam.date).split(" ")[1]}{" "}
-                      {exam.date.slice(0, 4)}
+                      {formatDate(date).split(" ")[1]}{" "}
+                      {date.slice(0, 4)}
                     </span>
-                  </div>
+                  </div>}
                   <div className="exam-content">
                     <div className="exam-top">
                       <div>
-                        <span className="eyebrow">
-                          WORLD 0{w.order} · {countdown(exam.date)}
-                        </span>
+                        {date && <span className="eyebrow">{countdown(date)}</span>}
                         <h3>{w.title}</h3>
                       </div>
-                      <button
+                      {hasExam && <button
                         className="text-button"
                         onClick={() => {
                           setEditing(editing === w.id ? null : w.id);
@@ -449,18 +597,26 @@ export function Calendar({
                         }}
                       >
                         Edit dates
-                      </button>
+                      </button>}
                     </div>
-                    <p className="registration-dates">
-                      Registration: {formatDate(exam.registrationOpens, true)} —{" "}
-                      {formatDate(exam.registrationCloses, true)}
-                      <span
-                        className={`status-tag ${state === "Open" || state === "Marked registered" ? "positive" : ""}`}
-                      >
-                        {state}
-                      </span>
-                    </p>
-                    <div className="exam-fields">
+                    {hasExam
+                      ? <ExamSchedule exam={exam} registered={!!data.progress.registered[w.id]} />
+                      : <p className="registration-dates">This course has no final examination.</p>}
+                    {w.examFormat && (
+                      <section className="exam-components" aria-label="Oral examination components">
+                        <strong>{w.examFormat.kind} examination</strong>
+                        <ul>
+                          {w.examFormat.components.map((component) => (
+                            <li key={component.title}>
+                              {component.title} · {component.credits} ECTS · minimum {component.minimumGrade}/30
+                            </li>
+                          ))}
+                        </ul>
+                        <p>{w.examFormat.gradeRule}</p>
+                      </section>
+                    )}
+                    {w.assessmentSummary && <p className="registration-dates">{w.assessmentSummary}</p>}
+                    {hasExam && <div className="exam-fields">
                       <label className="check-field">
                         <input
                           type="checkbox"
@@ -502,8 +658,8 @@ export function Calendar({
                           <option value="passed">Passed</option>
                         </select>
                       </label>
-                    </div>
-                    {editing === w.id && (
+                    </div>}
+                    {hasExam && editing === w.id && (
                       <form
                         className="date-editor"
                         onSubmit={(e) => {
@@ -512,9 +668,9 @@ export function Calendar({
                           try {
                             const updated = examSchema.parse({
                               ...exam,
-                              date: f.get("date"),
-                              registrationOpens: f.get("opens"),
-                              registrationCloses: f.get("closes"),
+                              date: f.get("date") || w.exam?.date,
+                              registrationOpens: f.get("opens") || w.exam?.registrationOpens,
+                              registrationCloses: f.get("closes") || w.exam?.registrationCloses,
                             });
                             onChange({
                               ...data,
@@ -538,8 +694,7 @@ export function Calendar({
                           <input
                             type="date"
                             name="date"
-                            defaultValue={exam.date}
-                            required
+                            defaultValue={exam?.date ?? undefined}
                           />
                         </label>
                         <label>
@@ -547,8 +702,7 @@ export function Calendar({
                           <input
                             type="date"
                             name="opens"
-                            defaultValue={exam.registrationOpens}
-                            required
+                            defaultValue={exam?.registrationOpens ?? undefined}
                           />
                         </label>
                         <label>
@@ -556,8 +710,7 @@ export function Calendar({
                           <input
                             type="date"
                             name="closes"
-                            defaultValue={exam.registrationCloses}
-                            required
+                            defaultValue={exam?.registrationCloses ?? undefined}
                           />
                         </label>
                         <button className="button primary" type="submit">
@@ -661,11 +814,13 @@ export function SettingsPanel({
         </p>
         <h3 className="section-title">Map controls</h3>
         <p className="muted">
-          Drag to orbit · Scroll to zoom · Right-drag to pan
+          Drag to orbit · Scroll to zoom · Right-drag to pan · ↑ ↓ ← → Walk
           <br />
-          1–5: enter a world · H: overworld · L: list view
+          Number keys: enter a world · H: overworld · L: list view
           <br />
-          Tab: navigate controls · Escape: close a panel
+          Tab to navigate controls · Escape to close a panel
+          <br />
+          At a Research and Quiz Hub choose Open Research Papers or Lesson Quiz.
         </p>
       </div>
     </Modal>
@@ -1120,4 +1275,4 @@ export function CurriculumEditor({
     </Modal>
   );
 }
-import { studyRegions, synchronizeRegions } from "./regions";
+import { synchronizeRegions } from "./regions";
